@@ -384,12 +384,13 @@ var (
 )
 
 var allCommands = []string{
-	"/help", "/status", "/cwd", "/version", "/clear", "/exit", "/show-tree", "/sidebar", "/copy", "/shot", "/record", "/auth", "/mcp", "/sys", "/skill", "/models", "/agent", "/session", "/export", "/resume", "/update", "/restart", "/heal", "/connect", "/share", "/auracle",
+	"/help", "/status", "/cwd", "/version", "/clear", "/exit", "/show-tree", "/sidebar", "/copy", "/shot", "/record", "/auth", "/mcp", "/lang", "/sys", "/skill", "/models", "/agent", "/session", "/export", "/resume", "/update", "/restart", "/heal", "/connect", "/share", "/auracle",
 }
 
 var subCommands = map[string][]string{
 	"/auth":    {"/ollama", "/github-models", "/github-copilot", "/copilot-sdk", "/openai", "/anthropic"},
 	"/mcp":     {"/list", "/tools", "/add", "/logs", "/call"},
+	"/lang":    {"/detect", "/outline", "/index", "/check"},
 	"/sys":     {"/stats", "/env", "/update", "/logs"},
 	"/skill":   {"/list", "/info", "/load", "/disable"},
 	"/models":  {"/list", "/use", "/pull"},

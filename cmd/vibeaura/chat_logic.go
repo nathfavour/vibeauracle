@@ -284,6 +284,7 @@ func (m *model) applySuggestion() (tea.Model, tea.Cmd) {
 		"/models":  {"/list": true},
 		"/sys":     {"/stats": true, "/env": true, "/update": true, "/logs": true},
 		"/mcp":     {"/list": true, "/tools": true, "/call": true, "/add": true, "/logs": true},
+		"/lang":    {"/detect": true, "/outline": true, "/index": true, "/check": true},
 		"/skill":   {"/list": true},
 		"/agent":   {"/vibe": true, "/sdk": true, "/gemini": true},
 		"/session": {"/list": true, "/clear": true},
