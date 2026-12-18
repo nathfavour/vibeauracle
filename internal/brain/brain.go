@@ -65,14 +65,7 @@ func New() *Brain {
 		}()
 	}
 
-	b.initProvider()
-	var provider model.Provider
-	if b.model != nil {
-		provider = b.model.Provider()
-	}
-	b.memory = vcontext.NewMemory(provider)
-	b.prompts = prompt.New(cfg, b.memory, &prompt.NoopRecommender{}, b.model)
-
+	// Detect the best available provider before constructing it once.
 	if auth.IsGeminiCLIInstalled() {
 		changed := false
 		if !cfg.Model.UserConfigured && cfg.Model.Provider != "gemini-cli" {
@@ -106,6 +99,14 @@ func New() *Brain {
 	}
 
 	b.initProvider()
+	var provider model.Provider
+	if b.model != nil {
+		provider = b.model.Provider()
+	}
+	b.memory = vcontext.NewMemory(provider)
+	b.prompts = prompt.New(cfg, b.memory, &prompt.NoopRecommender{}, b.model)
+	b.syncRuntimeWiring()
+
 	go b.autodetectBestModel()
 
 	doctor.RegisterHealer(func(issue string) {

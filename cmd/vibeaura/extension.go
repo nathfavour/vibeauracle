@@ -137,4 +137,5 @@ func init() {
 	extensionCmd.AddCommand(extensionInstallCmd)
 	extensionCmd.AddCommand(extensionUninstallCmd)
 	extensionCmd.AddCommand(extensionConfigCmd)
+	rootCmd.AddCommand(extensionCmd)
 }

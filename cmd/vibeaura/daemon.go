@@ -68,4 +68,5 @@ var daemonStartCmd = &cobra.Command{
 
 func init() {
 	daemonCmd.AddCommand(daemonStartCmd)
+	rootCmd.AddCommand(daemonCmd)
 }

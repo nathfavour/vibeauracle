@@ -127,17 +127,16 @@ var (
 // Utility commands dispatch straight through Cobra for fast startup.
 func needsBrain(args []string) bool {
 	for _, a := range args {
-		if a == "" {
-			continue
+		if a == "--version" || a == "-v" || a == "--help" || a == "-h" {
+			return false
 		}
-		if strings.HasPrefix(a, "-") {
-			if a == "--version" || a == "-v" || a == "--help" || a == "-h" {
-				return false
-			}
+	}
+	for _, a := range args {
+		if a == "" || strings.HasPrefix(a, "-") {
 			continue
 		}
 		switch a {
-		case "mcp", "kylrix", "lang", "version", "config", "completion", "help", "uninstall", "rollback", "update", "system-install":
+		case "mcp", "kylrix", "lang", "version", "config", "completion", "help", "uninstall", "rollback", "update", "system-install", "direct", "daemon", "extension":
 			return false
 		}
 		return true
@@ -345,11 +344,7 @@ func setupCommands(b *brain.Brain) {
 	sysCmd.AddCommand(sysStatsCmd)
 
 	// Other
-	rootCmd.AddCommand(daemonCmd)
-	rootCmd.AddCommand(extensionCmd)
-	rootCmd.AddCommand(directCmd)
 	rootCmd.AddCommand(restartCmd)
-	rootCmd.AddCommand(updateCmd)
 }
 
 func registerDynamicCommands(root *cobra.Command, b *brain.Brain) {
