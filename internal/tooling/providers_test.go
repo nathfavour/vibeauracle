@@ -1,0 +1,54 @@
+package tooling
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestSystemProviderIncludesNativeLanguageTools(t *testing.T) {
+	p := NewSystemProvider(nil, nil, nil, nil)
+	tools, err := p.Provide(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.Metadata().Name] = true
+	}
+	for _, want := range []string{"lang_detect", "lang_outline", "lang_index", "lang_check", "fs_grep", "tester"} {
+		if !names[want] {
+			t.Errorf("missing tool %s", want)
+		}
+	}
+}
+
+type stubTool struct {
+	name   string
+	params json.RawMessage
+}
+
+func (s stubTool) Metadata() ToolMetadata {
+	return ToolMetadata{Name: s.name, Description: "stub", Parameters: s.params}
+}
+func (s stubTool) Execute(ctx context.Context, args json.RawMessage) (*ToolResult, error) {
+	return &ToolResult{Status: "success"}, nil
+}
+
+func TestPromptDefinitionsCacheInvalidatesOnRegister(t *testing.T) {
+	r := NewRegistry()
+	r.Register(stubTool{name: "alpha", params: json.RawMessage(`{ "type" : "object" }`)})
+	first := r.GetPromptDefinitions(nil)
+	if !strings.Contains(first, "## Tool: alpha") {
+		t.Fatalf("unexpected prompt: %q", first)
+	}
+	if strings.Contains(first, "\n") && !strings.Contains(first, `Parameters: {"type":"object"}`) {
+		t.Fatalf("schema not compacted: %q", first)
+	}
+	r.Register(stubTool{name: "beta"})
+	second := r.GetPromptDefinitions(nil)
+	if !strings.Contains(second, "## Tool: beta") {
+		t.Fatalf("cache was not invalidated: %q", second)
+	}
+}
