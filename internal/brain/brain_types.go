@@ -9,6 +9,7 @@ import (
 	"github.com/nathfavour/vibeauracle/copilot"
 	"github.com/nathfavour/vibeauracle/internal/vibe"
 	"github.com/nathfavour/vibeauracle/internal/watcher"
+	"github.com/nathfavour/vibeauracle/mcp"
 	"github.com/nathfavour/vibeauracle/model"
 	"github.com/nathfavour/vibeauracle/prompt"
 	"github.com/nathfavour/vibeauracle/sys"
@@ -49,22 +50,23 @@ func (r Response) GetReasoning() string {
 
 // Brain is the cognitive orchestrator
 type Brain struct {
-	model    *model.Model
-	monitor  *sys.Monitor
-	fs       sys.FS
-	config   *sys.Config
-	cm       *sys.ConfigManager
-	auth     *auth.Handler
-	vault    *vault.Vault
-	memory   *vcontext.Memory
-	prompts  *prompt.System
-	tools    *tooling.Registry
-	security *tooling.SecurityGuard
-	sessions map[string]*tooling.Session
+	model           *model.Model
+	monitor         *sys.Monitor
+	fs              sys.FS
+	config          *sys.Config
+	cm              *sys.ConfigManager
+	auth            *auth.Handler
+	vault           *vault.Vault
+	memory          *vcontext.Memory
+	prompts         *prompt.System
+	tools           *tooling.Registry
+	security        *tooling.SecurityGuard
+	sessions        map[string]*tooling.Session
 	activeSessionID string
-	extMgr   *vibe.Manager
-	connector *connect.Connector
-	watcher   *watcher.Watcher
+	extMgr          *vibe.Manager
+	connector       *connect.Connector
+	watcher         *watcher.Watcher
+	mcpMgr          *mcp.Manager
 
 	// Copilot SDK integration
 	copilotProvider  *copilot.Provider
@@ -75,10 +77,10 @@ type Brain struct {
 	detector *LoopDetector
 
 	// Callbacks
-	OnStreamDelta       func(delta string)
-	OnStreamDone        func(full string)
-	OnUsage             func(usage model.Usage)
-	OnFilesystemEvent   func(event watcher.Event)
+	OnStreamDelta     func(delta string)
+	OnStreamDone      func(full string)
+	OnUsage           func(usage model.Usage)
+	OnFilesystemEvent func(event watcher.Event)
 }
 
 // LoopDetector tracks agent actions to detect infinite loops

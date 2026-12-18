@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/nathfavour/vibeauracle/auth"
@@ -14,6 +15,7 @@ import (
 	"github.com/nathfavour/vibeauracle/internal/doctor"
 	"github.com/nathfavour/vibeauracle/internal/vibe"
 	"github.com/nathfavour/vibeauracle/internal/watcher"
+	"github.com/nathfavour/vibeauracle/mcp"
 	"github.com/nathfavour/vibeauracle/model"
 	"github.com/nathfavour/vibeauracle/prompt"
 	"github.com/nathfavour/vibeauracle/sys"
@@ -67,6 +69,18 @@ func New() *Brain {
 	b.skillDirectories = b.DiscoverSkills()
 	b.tools = tooling.Setup(b.fs, b.monitor, b.security)
 	vibe.RegisterExtensions(context.Background(), b.extMgr, b.tools)
+
+	// External MCP servers are registered lazily: the registry keeps working
+	// offline while MCP tools attach in the background.
+	if mgr, err := mcp.LoadManager(); err == nil && len(mgr.ServerNames()) > 0 {
+		b.mcpMgr = mgr
+		b.tools.RegisterProvider(mgr.ToolProvider())
+		go func() {
+			syncCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_ = b.tools.Sync(syncCtx)
+		}()
+	}
 
 	b.initProvider()
 	var provider model.Provider
@@ -122,11 +136,20 @@ func (b *Brain) Shutdown() error {
 	if b.connector != nil {
 		_ = b.connector.Close()
 	}
+	if b.mcpMgr != nil {
+		_ = b.mcpMgr.Close()
+	}
 	if b.copilotProvider != nil {
 		return b.copilotProvider.Stop()
 	}
 	return nil
 }
+
+// MCP returns the Brain's MCP manager (may be nil).
+func (b *Brain) MCP() *mcp.Manager { return b.mcpMgr }
+
+// Tools exposes the tool registry.
+func (b *Brain) Tools() *tooling.Registry { return b.tools }
 
 func (b *Brain) StartConnector() string {
 	if b.connector == nil {
@@ -437,207 +460,204 @@ User Request (Thread ID: %s):
 	var totalUsage model.Usage
 	b.detector = NewLoopDetector(10)
 
-		for i := 0; i < maxTurns; i++ {
-			if !silent {
-				tooling.ReportStatus("🔄", "loop", fmt.Sprintf("Turn %d/%d: Thinking...", i+1, maxTurns))
-			}
-	
-			var resp string
-			var reasoning string
-			var usage model.Usage
-			var generateErr error
-	
-			if b.usingCopilotSDK && b.copilotProvider != nil {
-				generateErr = backoff.Retry(func() error {
-					var err error
-					var cUsage copilot.Usage
-					resp, reasoning, cUsage, err = b.copilotProvider.Generate(ctx, history, true)
-					usage = model.Usage{
-						InputTokens:  cUsage.InputTokens,
-						OutputTokens: cUsage.OutputTokens,
-						TotalTokens:  cUsage.TotalTokens,
-						Cost:         cUsage.Cost,
-					}
-					if err != nil {
-						if ctx.Err() != nil {
-							return backoff.Permanent(err)
-						}
-						if !silent {
-							tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying (SDK)... (%v)", err))
-						}
-						return err
-					}
-					return nil
-				}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
-			} else {
-				generateErr = backoff.Retry(func() error {
-					var err error
-					var gen model.GeneratedResponse
-					gen, err = activeModel.Provider().Generate(ctx, history)
-					resp = gen.Content
-					reasoning = gen.Reasoning
-					usage = gen.Usage
-					if err != nil {
-						if ctx.Err() != nil {
-							return backoff.Permanent(err)
-						}
-						if !silent {
-							tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying thinking... (%v)", err))
-						}
-						return err
-					}
-					return nil
-				}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
-			}
-	
-			if generateErr != nil {
-				if !silent {
-					tooling.ReportStatus("❌", "error", fmt.Sprintf("Model error: %v", generateErr))
-				}
-				doctor.Send("brain", "error", "Generation failed", map[string]any{"error": generateErr.Error(), "turn": i})
-				return Response{}, fmt.Errorf("generating response: %w", generateErr)
-			}
-	
-			totalUsage.InputTokens += usage.InputTokens
-			totalUsage.OutputTokens += usage.OutputTokens
-			totalUsage.TotalTokens += usage.TotalTokens
-			totalUsage.Cost += usage.Cost
-	
-			// Handle reasoning (either from dedicated field or extracted from tags)
-			turnReasoning := reasoning
-			if turnReasoning == "" {
-				turnReasoning = ExtractReasoning(resp)
-			}
-			if turnReasoning != "" {
-				if fullReasoning.Len() > 0 {
-					fullReasoning.WriteString("\n\n")
-				}
-				fullReasoning.WriteString(turnReasoning)
-			}
-	
-			// Clean the response content for final output
-			cleanResp := CleanResponse(resp)
-	
-			if b.detector.AddAction(resp) {
-				if !silent {
-					tooling.ReportStatus("🛑", "loop-detected", "Agent stuck in a repetitive loop. Halting.")
-				}
-				doctor.Send("brain", "warning", "Loop detected", map[string]any{"response": resp})
-				finalContent := fullResponse.String()
-				if cleanResp != "" {
-					if finalContent != "" {
-						finalContent += "\n\n"
-					}
-					finalContent += cleanResp
-				}
-				finalContent += "\n\n(Stopped: Loop detected)"
-				return Response{
-					Content:   finalContent,
-					Reasoning: fullReasoning.String(),
-				}, nil
-			}
-	
-			if cleanResp != "" {
-				if fullResponse.Len() > 0 {
-					fullResponse.WriteString("\n\n")
-				}
-				fullResponse.WriteString(cleanResp)
-			}
-	
-			preview := cleanResp
-			if preview == "" {
-				preview = "Executing tools..."
-			}
-			if len(preview) > 100 {
-				preview = preview[:100] + "..."
-			}
-			if !silent {
-				tooling.ReportStatus("💬", "response", preview)
-			}
-	
-			executed, resultVal, interventionErr, execErr := b.executeToolCalls(ctx, resp, promptIntent)
-	
-			if interventionErr != nil {
-				if !silent {
-					tooling.ReportStatus("⚠️", "intervention", "User approval required")
-				}
-				return Response{}, interventionErr
-			}
-	
-			if executed && b.detector.AddAction(resultVal) {
-				if !silent {
-					tooling.ReportStatus("🛑", "loop-detected", "Tool results are repetitive. Halting.")
-				}
-				finalContent := fullResponse.String() + "\n\n(Stopped: Loop detected in tool results)"
-				return Response{
-					Content:   finalContent,
-					Reasoning: fullReasoning.String(),
-				}, nil
-			}
-	
-			if !executed {
-				if !silent {
-					tooling.ReportStatus("✅", "done", "Task complete")
-				}
-				finalContent := fullResponse.String()
-				session.AddThread(&tooling.Thread{
-					ID:       req.ID,
-					Prompt:   req.Content,
-					Response: finalContent,
-					Metadata: map[string]interface{}{
-						"prompt_intent":    promptIntent,
-						"recommendations":  recs,
-						"response_raw_len": len(finalContent),
-						"usage":            totalUsage,
-						"reasoning":        fullReasoning.String(),
-					},
-				})
-				_ = b.memory.Store(req.ID, finalContent)
-				_ = b.StoreState(sessionID+"_obj", session)
-				return Response{
-					Content:   finalContent,
-					Reasoning: fullReasoning.String(),
-					Metadata: map[string]interface{}{
-						"recommendations": recs,
-						"usage":           totalUsage,
-					},
-				}, nil
-			}
-	
-			history += "\n" + resp
-	
-			if execErr != nil {
-				if !silent {
-					tooling.ReportStatus("❌", "tool", fmt.Sprintf("Tool error: %v", execErr))
-				}
-				history += fmt.Sprintf("\n\nObservation: Tool execution failed: %v\n\nContinue executing the remaining steps. Output the next tool call.", execErr)
-			} else {
-				resultPreview := resultVal
-				if len(resultPreview) > 80 {
-					resultPreview = resultPreview[:80] + "..."
-				}
-				if !silent {
-					tooling.ReportStatus("✅", "tool", fmt.Sprintf("Result: %s", resultPreview))
-				}
-				history += fmt.Sprintf("\n\nObservation: Tool output:\n%s\n\nOriginal request: %s\n\nIf there are more steps to complete, output the next tool call now. Only provide a summary when ALL tasks are done.", resultVal, req.Content)
-			}
-	
-			_ = b.memory.Store(req.ID+"_step_"+fmt.Sprint(i), resultVal)
-		}
-	
+	for i := 0; i < maxTurns; i++ {
 		if !silent {
-			tooling.ReportStatus("⚠️", "limit", "Agent loop limit reached")
+			tooling.ReportStatus("🔄", "loop", fmt.Sprintf("Turn %d/%d: Thinking...", i+1, maxTurns))
 		}
-			finalContent := fullResponse.String() + "\n\n(Stopped: Agent loop limit reached)"
 
-		return Response{
+		var resp string
+		var reasoning string
+		var usage model.Usage
+		var generateErr error
 
-			Content:   finalContent,
+		if b.usingCopilotSDK && b.copilotProvider != nil {
+			generateErr = backoff.Retry(func() error {
+				var err error
+				var cUsage copilot.Usage
+				resp, reasoning, cUsage, err = b.copilotProvider.Generate(ctx, history, true)
+				usage = model.Usage{
+					InputTokens:  cUsage.InputTokens,
+					OutputTokens: cUsage.OutputTokens,
+					TotalTokens:  cUsage.TotalTokens,
+					Cost:         cUsage.Cost,
+				}
+				if err != nil {
+					if ctx.Err() != nil {
+						return backoff.Permanent(err)
+					}
+					if !silent {
+						tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying (SDK)... (%v)", err))
+					}
+					return err
+				}
+				return nil
+			}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
+		} else {
+			generateErr = backoff.Retry(func() error {
+				var err error
+				var gen model.GeneratedResponse
+				gen, err = activeModel.Provider().Generate(ctx, history)
+				resp = gen.Content
+				reasoning = gen.Reasoning
+				usage = gen.Usage
+				if err != nil {
+					if ctx.Err() != nil {
+						return backoff.Permanent(err)
+					}
+					if !silent {
+						tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying thinking... (%v)", err))
+					}
+					return err
+				}
+				return nil
+			}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
+		}
 
-			Reasoning: fullReasoning.String(),
+		if generateErr != nil {
+			if !silent {
+				tooling.ReportStatus("❌", "error", fmt.Sprintf("Model error: %v", generateErr))
+			}
+			doctor.Send("brain", "error", "Generation failed", map[string]any{"error": generateErr.Error(), "turn": i})
+			return Response{}, fmt.Errorf("generating response: %w", generateErr)
+		}
 
-		}, nil
+		totalUsage.InputTokens += usage.InputTokens
+		totalUsage.OutputTokens += usage.OutputTokens
+		totalUsage.TotalTokens += usage.TotalTokens
+		totalUsage.Cost += usage.Cost
 
+		// Handle reasoning (either from dedicated field or extracted from tags)
+		turnReasoning := reasoning
+		if turnReasoning == "" {
+			turnReasoning = ExtractReasoning(resp)
+		}
+		if turnReasoning != "" {
+			if fullReasoning.Len() > 0 {
+				fullReasoning.WriteString("\n\n")
+			}
+			fullReasoning.WriteString(turnReasoning)
+		}
+
+		// Clean the response content for final output
+		cleanResp := CleanResponse(resp)
+
+		if b.detector.AddAction(resp) {
+			if !silent {
+				tooling.ReportStatus("🛑", "loop-detected", "Agent stuck in a repetitive loop. Halting.")
+			}
+			doctor.Send("brain", "warning", "Loop detected", map[string]any{"response": resp})
+			finalContent := fullResponse.String()
+			if cleanResp != "" {
+				if finalContent != "" {
+					finalContent += "\n\n"
+				}
+				finalContent += cleanResp
+			}
+			finalContent += "\n\n(Stopped: Loop detected)"
+			return Response{
+				Content:   finalContent,
+				Reasoning: fullReasoning.String(),
+			}, nil
+		}
+
+		if cleanResp != "" {
+			if fullResponse.Len() > 0 {
+				fullResponse.WriteString("\n\n")
+			}
+			fullResponse.WriteString(cleanResp)
+		}
+
+		preview := cleanResp
+		if preview == "" {
+			preview = "Executing tools..."
+		}
+		if len(preview) > 100 {
+			preview = preview[:100] + "..."
+		}
+		if !silent {
+			tooling.ReportStatus("💬", "response", preview)
+		}
+
+		executed, resultVal, interventionErr, execErr := b.executeToolCalls(ctx, resp, promptIntent)
+
+		if interventionErr != nil {
+			if !silent {
+				tooling.ReportStatus("⚠️", "intervention", "User approval required")
+			}
+			return Response{}, interventionErr
+		}
+
+		if executed && b.detector.AddAction(resultVal) {
+			if !silent {
+				tooling.ReportStatus("🛑", "loop-detected", "Tool results are repetitive. Halting.")
+			}
+			finalContent := fullResponse.String() + "\n\n(Stopped: Loop detected in tool results)"
+			return Response{
+				Content:   finalContent,
+				Reasoning: fullReasoning.String(),
+			}, nil
+		}
+
+		if !executed {
+			if !silent {
+				tooling.ReportStatus("✅", "done", "Task complete")
+			}
+			finalContent := fullResponse.String()
+			session.AddThread(&tooling.Thread{
+				ID:       req.ID,
+				Prompt:   req.Content,
+				Response: finalContent,
+				Metadata: map[string]interface{}{
+					"prompt_intent":    promptIntent,
+					"recommendations":  recs,
+					"response_raw_len": len(finalContent),
+					"usage":            totalUsage,
+					"reasoning":        fullReasoning.String(),
+				},
+			})
+			_ = b.memory.Store(req.ID, finalContent)
+			_ = b.StoreState(sessionID+"_obj", session)
+			return Response{
+				Content:   finalContent,
+				Reasoning: fullReasoning.String(),
+				Metadata: map[string]interface{}{
+					"recommendations": recs,
+					"usage":           totalUsage,
+				},
+			}, nil
+		}
+
+		history += "\n" + resp
+
+		if execErr != nil {
+			if !silent {
+				tooling.ReportStatus("❌", "tool", fmt.Sprintf("Tool error: %v", execErr))
+			}
+			history += fmt.Sprintf("\n\nObservation: Tool execution failed: %v\n\nContinue executing the remaining steps. Output the next tool call.", execErr)
+		} else {
+			resultPreview := resultVal
+			if len(resultPreview) > 80 {
+				resultPreview = resultPreview[:80] + "..."
+			}
+			if !silent {
+				tooling.ReportStatus("✅", "tool", fmt.Sprintf("Result: %s", resultPreview))
+			}
+			history += fmt.Sprintf("\n\nObservation: Tool output:\n%s\n\nOriginal request: %s\n\nIf there are more steps to complete, output the next tool call now. Only provide a summary when ALL tasks are done.", resultVal, req.Content)
+		}
+
+		_ = b.memory.Store(req.ID+"_step_"+fmt.Sprint(i), resultVal)
 	}
 
-	
+	if !silent {
+		tooling.ReportStatus("⚠️", "limit", "Agent loop limit reached")
+	}
+	finalContent := fullResponse.String() + "\n\n(Stopped: Agent loop limit reached)"
+
+	return Response{
+
+		Content: finalContent,
+
+		Reasoning: fullReasoning.String(),
+	}, nil
+
+}

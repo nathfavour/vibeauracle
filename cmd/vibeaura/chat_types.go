@@ -130,11 +130,11 @@ type model struct {
 	isAuracleMode bool
 
 	// Sidebar & Focus System
-	sidebar *SidebarManager
-	focusScores map[string]float64 // path -> score
-	activeFiles []string           // ordered by score
+	sidebar         *SidebarManager
+	focusScores     map[string]float64 // path -> score
+	activeFiles     []string           // ordered by score
 	lastFocusUpdate time.Time
-	lastCmdOutput string
+	lastCmdOutput   string
 
 	// Non-blocking Engine
 	reactor        *reactor.Reactor
@@ -389,7 +389,7 @@ var allCommands = []string{
 
 var subCommands = map[string][]string{
 	"/auth":    {"/ollama", "/github-models", "/github-copilot", "/copilot-sdk", "/openai", "/anthropic"},
-	"/mcp":     {"/list", "/add", "/logs", "/call"},
+	"/mcp":     {"/list", "/tools", "/add", "/logs", "/call"},
 	"/sys":     {"/stats", "/env", "/update", "/logs"},
 	"/skill":   {"/list", "/info", "/load", "/disable"},
 	"/models":  {"/list", "/use", "/pull"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 
@@ -28,6 +29,7 @@ const (
 	CategorySecurity   ToolCategory = "security"   // Keys, encryption, permissions
 	CategoryMemory     ToolCategory = "memory"     // RAG, Vector Search, Recall
 	CategoryDevOps     ToolCategory = "devops"     // Docker, Git, CI/CD
+	CategoryMCP        ToolCategory = "mcp"        // External Model Context Protocol tools
 )
 
 // AgentRole defines the persona/stage for which this tool is relevant.
@@ -55,6 +57,10 @@ type ToolMetadata struct {
 	Category   ToolCategory `json:"category"`
 	Roles      []AgentRole  `json:"roles"`      // Which agent personas should see this?
 	Complexity int          `json:"complexity"` // 1-10 estimation of cognitive load
+
+	// Deferred tools are callable by name but omitted from the full prompt
+	// schema dump to keep context lean; meta tools discover/invoke them.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 // ToolResult is a structured response enabling agentic reflection.
@@ -102,21 +108,46 @@ func (r *Registry) RegisterProvider(p ToolProvider) {
 }
 
 func (r *Registry) Sync(ctx context.Context) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	providers := make([]ToolProvider, 0, len(r.providers))
+	r.mu.RLock()
+	providers = append(providers, r.providers...)
+	r.mu.RUnlock()
 
-	// Clear existing tools or intelligently update them
-	r.tools = make(map[string]Tool)
+	type result struct {
+		tools []Tool
+		err   error
+	}
+	results := make([]result, len(providers))
+	var wg sync.WaitGroup
+	for i, p := range providers {
+		wg.Add(1)
+		go func(i int, p ToolProvider) {
+			defer wg.Done()
+			tools, err := p.Provide(ctx)
+			results[i] = result{tools: tools, err: err}
+		}(i, p)
+	}
+	wg.Wait()
 
-	for _, p := range r.providers {
-		tools, err := p.Provide(ctx)
-		if err != nil {
-			return fmt.Errorf("provider %s failed: %w", p.Name(), err)
+	next := make(map[string]Tool)
+	var firstErr error
+	for i, res := range results {
+		if res.err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("provider %s failed: %w", providers[i].Name(), res.err)
+			}
+			continue
 		}
-		for _, t := range tools {
-			r.tools[t.Metadata().Name] = t
+		for _, t := range res.tools {
+			next[t.Metadata().Name] = t
 		}
 	}
+	if len(next) == 0 && firstErr != nil {
+		return firstErr
+	}
+	r.mu.Lock()
+	r.tools = next
+	r.mu.Unlock()
 	return nil
 }
 
@@ -215,11 +246,16 @@ func (r *Registry) GetPromptDefinitions(subset []string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	var sb string
 	var targets []Tool
+	var deferred []string
 
 	if len(subset) == 0 {
 		for _, t := range r.tools {
+			m := t.Metadata()
+			if m.Deferred {
+				deferred = append(deferred, m.Name)
+				continue
+			}
 			targets = append(targets, t)
 		}
 	} else {
@@ -230,26 +266,29 @@ func (r *Registry) GetPromptDefinitions(subset []string) string {
 		}
 	}
 
+	// Deterministic ordering keeps prompts cache-friendly and diffable.
+	sort.Slice(targets, func(i, j int) bool { return targets[i].Metadata().Name < targets[j].Metadata().Name })
+	sort.Strings(deferred)
+
+	var sb strings.Builder
 	for _, t := range targets {
 		m := t.Metadata()
-
-		// Metadata Header
-		sb += fmt.Sprintf("## Tool: %s (Category: %s, Complexity: %d/10)\n", m.Name, m.Category, m.Complexity)
-		sb += fmt.Sprintf("Description: %s\n", m.Description)
-
-		// Parameter Schema
+		fmt.Fprintf(&sb, "## Tool: %s (Category: %s, Complexity: %d/10)\n", m.Name, m.Category, m.Complexity)
+		fmt.Fprintf(&sb, "Description: %s\n", m.Description)
 		if len(m.Parameters) > 0 {
-			sb += fmt.Sprintf("Parameters (JSON Schema): %s\n", string(m.Parameters))
+			fmt.Fprintf(&sb, "Parameters (JSON Schema): %s\n", string(m.Parameters))
 		}
-
-		// Permission Warning
 		if len(m.Permissions) > 0 {
-			sb += fmt.Sprintf("Required Permissions: %v\n", m.Permissions)
+			fmt.Fprintf(&sb, "Required Permissions: %v\n", m.Permissions)
 		}
-
-		sb += "---\n"
+		sb.WriteString("---\n")
 	}
-	return sb
+	if len(deferred) > 0 {
+		sb.WriteString("## Deferred MCP tools (use mcp_tools to inspect, mcp_call to invoke)\n")
+		sb.WriteString(strings.Join(deferred, ", "))
+		sb.WriteString("\n---\n")
+	}
+	return sb.String()
 }
 
 // CoreTools returns the list of names for "always-on" tools.

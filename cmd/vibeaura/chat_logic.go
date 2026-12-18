@@ -283,7 +283,7 @@ func (m *model) applySuggestion() (tea.Model, tea.Cmd) {
 	noArgSubs := map[string]map[string]bool{
 		"/models":  {"/list": true},
 		"/sys":     {"/stats": true, "/env": true, "/update": true, "/logs": true},
-		"/mcp":     {"/list": true, "/logs": true},
+		"/mcp":     {"/list": true, "/tools": true, "/call": true, "/add": true, "/logs": true},
 		"/skill":   {"/list": true},
 		"/agent":   {"/vibe": true, "/sdk": true, "/gemini": true},
 		"/session": {"/list": true, "/clear": true},
@@ -638,4 +638,3 @@ func (m *model) updateFocusScores() {
 		}
 	}
 }
-

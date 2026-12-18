@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/nathfavour/vibeauracle/brain"
 	"github.com/nathfavour/vibeauracle/internal/doctor"
+	"github.com/nathfavour/vibeauracle/mcp"
 	"github.com/nathfavour/vibeauracle/sys"
 	"github.com/nathfavour/vibeauracle/tooling"
 )
@@ -773,20 +774,142 @@ func (m *model) handleSessionCommand(parts []string) (tea.Model, tea.Cmd) {
 
 func (m *model) handleMcpCommand(parts []string) (tea.Model, tea.Cmd) {
 	if len(parts) < 2 {
-		m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Manage Model Context Protocol servers.\n\nUsage: /mcp <subcommand>\nSubcommands: /list, /add, /logs, /call"))
+		m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Manage Model Context Protocol servers.\n\nUsage: /mcp <subcommand>\nSubcommands: /list, /tools [server], /call <tool> [json], /add <name> <command|--url> [args...], /logs"))
 		return m, nil
 	}
 
-	sub := strings.ToLower(parts[1])
+	sub := strings.ToLower(strings.TrimPrefix(parts[1], "/"))
+	mgr := m.brain.MCP()
+	owned := false
+	if mgr == nil {
+		loaded, err := mcp.LoadManager()
+		if err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" MCP ERROR ")+"\n"+err.Error())
+			return m, nil
+		}
+		mgr = loaded
+		owned = true
+	}
+	if owned {
+		defer mgr.Close()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
 	switch sub {
-	case "/list", "list":
-		m.messages = append(m.messages, systemStyle.Render(" MCP SERVERS ")+"\n"+helpStyle.Render("• github (stdio) - tools: github_query\n• postgres (stdio) - tools: postgres_exec"))
-	case "/add", "add":
-		m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Usage: /mcp /add <name> <command> [args...]"))
-	case "/logs", "logs":
-		m.messages = append(m.messages, systemStyle.Render(" MCP LOGS ")+"\n"+subtleStyle.Render("Waiting for MCP traffic..."))
-	case "/call", "call":
-		m.messages = append(m.messages, systemStyle.Render(" MCP CALL ")+"\n"+helpStyle.Render("Usage: /mcp /call <tool_name> <json_args>"))
+	case "list":
+		var sb strings.Builder
+		sb.WriteString(systemStyle.Render(" MCP SERVERS ") + "\n")
+		for _, name := range mgr.ServerNames() {
+			cfg, _ := mgr.ServerConfig(name)
+			kind := "stdio"
+			if cfg.IsHTTP() {
+				kind = "http"
+			}
+			state := "ready"
+			if cfg.Disabled {
+				state = "disabled"
+			}
+			sb.WriteString(fmt.Sprintf("• %s (%s, %s) - %s\n", aiStyle.Render(name), kind, state, cfg.Endpoint()))
+		}
+		if cfg := mgr.Config(); cfg != nil && cfg.GlobalPath != "" {
+			sb.WriteString(subtleStyle.Render("config: " + cfg.GlobalPath))
+		}
+		m.messages = append(m.messages, strings.TrimRight(sb.String(), "\n"))
+	case "tools":
+		server := ""
+		if len(parts) > 2 {
+			server = strings.TrimPrefix(parts[2], "/")
+		}
+		all, err := mgr.ListTools(ctx, server)
+		var sb strings.Builder
+		sb.WriteString(systemStyle.Render(" MCP TOOLS ") + "\n")
+		total := 0
+		for _, name := range mgr.ServerNames() {
+			if server != "" && name != server {
+				continue
+			}
+			tools, ok := all[name]
+			if !ok {
+				if e := mgr.Errors()[name]; e != nil {
+					sb.WriteString(errorStyle.Render("• "+name+": "+e.Error()) + "\n")
+				}
+				continue
+			}
+			for _, t := range tools {
+				desc := strings.SplitN(strings.TrimSpace(t.Description), "\n", 2)[0]
+				if len(desc) > 80 {
+					desc = desc[:80] + "…"
+				}
+				sb.WriteString(fmt.Sprintf("• %s %s\n", aiStyle.Render(mcp.PrefixTool(name, t.Name)), subtleStyle.Render(desc)))
+				total++
+			}
+		}
+		if total == 0 && err != nil {
+			sb.WriteString(errorStyle.Render(err.Error()))
+		}
+		m.messages = append(m.messages, strings.TrimRight(sb.String(), "\n"))
+	case "call":
+		if len(parts) < 3 {
+			m.messages = append(m.messages, systemStyle.Render(" MCP CALL ")+"\n"+helpStyle.Render("Usage: /mcp /call <tool_name> [json_args]"))
+			break
+		}
+		tool := strings.TrimPrefix(parts[2], "/")
+		var raw json.RawMessage
+		if len(parts) > 3 {
+			raw = json.RawMessage(strings.Join(parts[3:], " "))
+			if !json.Valid(raw) {
+				m.messages = append(m.messages, errorStyle.Render(" MCP CALL ")+"\n"+helpStyle.Render("Arguments must be valid JSON, e.g. {\"workspaceId\":\"abc\"}"))
+				break
+			}
+		}
+		res, err := mgr.CallRef(ctx, tool, raw)
+		if err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" MCP CALL FAILED ")+"\n"+err.Error())
+			break
+		}
+		text := res.Text()
+		if len(text) > 4000 {
+			text = text[:4000] + "\n… (truncated)"
+		}
+		m.messages = append(m.messages, systemStyle.Render(" MCP CALL ")+" "+aiStyle.Render(tool)+"\n"+text)
+	case "add":
+		if len(parts) < 4 {
+			m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Usage: /mcp /add <name> <command> [args...] or /mcp /add <name> http <url>"))
+			break
+		}
+		name := strings.TrimPrefix(parts[2], "/")
+		cfg := mcp.ServerConfig{Name: name}
+		if parts[3] == "http" || strings.HasPrefix(parts[3], "http://") || strings.HasPrefix(parts[3], "https://") {
+			cfg.Type = "http"
+			cfg.URL = parts[3]
+			if strings.HasPrefix(parts[3], "http") && len(parts) > 4 {
+				cfg.URL = parts[4]
+			}
+		} else {
+			cfg.Type = "stdio"
+			cfg.Command = strings.TrimPrefix(parts[3], "/")
+			if len(parts) > 4 {
+				cfg.Args = parts[4:]
+			}
+		}
+		if err := mcp.SaveServer(cfg); err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" MCP ADD FAILED ")+"\n"+err.Error())
+			break
+		}
+		m.messages = append(m.messages, systemStyle.Render(" MCP ADDED ")+" "+name+"\n"+subtleStyle.Render("Restart or run /mcp /list to connect."))
+	case "logs", "errors":
+		errs := mgr.Errors()
+		var sb strings.Builder
+		sb.WriteString(systemStyle.Render(" MCP LOGS ") + "\n")
+		if len(errs) == 0 {
+			sb.WriteString(helpStyle.Render("No MCP errors in this session."))
+		} else {
+			for name, err := range errs {
+				sb.WriteString(errorStyle.Render("• "+name+": "+err.Error()) + "\n")
+			}
+		}
+		m.messages = append(m.messages, strings.TrimRight(sb.String(), "\n"))
 	default:
 		m.messages = append(m.messages, errorStyle.Render(" Unknown MCP subcommand: ")+sub)
 	}
@@ -891,32 +1014,32 @@ func (m *model) handleSkillCommand(parts []string) (tea.Model, tea.Cmd) {
 
 func (m *model) handleConnectCommand(parts []string) (tea.Model, tea.Cmd) {
 	if len(parts) < 2 {
-		m.messages = append(m.messages, systemStyle.Render(" CONNECT ") + "\n" + helpStyle.Render("Remote access and P2P tunneling.\n\nUsage: /connect <subcommand>\nSubcommands: /list, /new, /join, /close, /clients"))
+		m.messages = append(m.messages, systemStyle.Render(" CONNECT ")+"\n"+helpStyle.Render("Remote access and P2P tunneling.\n\nUsage: /connect <subcommand>\nSubcommands: /list, /new, /join, /close, /clients"))
 		return m, nil
 	}
 
 	sub := strings.ToLower(parts[1])
 	switch sub {
 	case "/list", "list":
-		m.messages = append(m.messages, systemStyle.Render(" CONNECTIONS ") + "\n" + helpStyle.Render("No active P2P connections."))
+		m.messages = append(m.messages, systemStyle.Render(" CONNECTIONS ")+"\n"+helpStyle.Render("No active P2P connections."))
 	case "/new", "new":
-		m.messages = append(m.messages, systemStyle.Render(" CONNECT ") + "\n" + helpStyle.Render("Starting new P2P listener..."))
+		m.messages = append(m.messages, systemStyle.Render(" CONNECT ")+"\n"+helpStyle.Render("Starting new P2P listener..."))
 		addr := m.brain.StartConnector()
 		if addr == "" {
-			m.messages = append(m.messages, errorStyle.Render(" ERROR ") + " Failed to start connector.")
+			m.messages = append(m.messages, errorStyle.Render(" ERROR ")+" Failed to start connector.")
 		} else {
 			m.messages = append(m.messages, subtleStyle.Render("Listening on: ")+aiStyle.Render(addr))
 		}
 	case "/join", "join":
 		if len(parts) < 3 {
-			m.messages = append(m.messages, systemStyle.Render(" CONNECT ") + "\n" + errorStyle.Render(" Missing address. Usage: /connect /join <address> "))
+			m.messages = append(m.messages, systemStyle.Render(" CONNECT ")+"\n"+errorStyle.Render(" Missing address. Usage: /connect /join <address> "))
 		} else {
-			m.messages = append(m.messages, systemStyle.Render(" CONNECT ") + "\n" + helpStyle.Render(fmt.Sprintf("Attempting to join: %s", parts[2])))
+			m.messages = append(m.messages, systemStyle.Render(" CONNECT ")+"\n"+helpStyle.Render(fmt.Sprintf("Attempting to join: %s", parts[2])))
 		}
 	case "/close", "close":
-		m.messages = append(m.messages, systemStyle.Render(" CONNECT ") + "\n" + helpStyle.Render("Closing all connections."))
+		m.messages = append(m.messages, systemStyle.Render(" CONNECT ")+"\n"+helpStyle.Render("Closing all connections."))
 	case "/clients", "clients":
-		m.messages = append(m.messages, systemStyle.Render(" CLIENTS ") + "\n" + helpStyle.Render("Manage authorized clients and registration.\nUsage: /connect /clients <subcommand>\nSubcommands: /list, /reg, /rev"))
+		m.messages = append(m.messages, systemStyle.Render(" CLIENTS ")+"\n"+helpStyle.Render("Manage authorized clients and registration.\nUsage: /connect /clients <subcommand>\nSubcommands: /list, /reg, /rev"))
 	default:
 		m.messages = append(m.messages, errorStyle.Render(" Unknown CONNECT subcommand: ")+sub)
 	}
@@ -928,7 +1051,7 @@ func (m *model) handleConnectCommand(parts []string) (tea.Model, tea.Cmd) {
 
 func (m *model) handleShareCommand(parts []string) (tea.Model, tea.Cmd) {
 	if len(parts) < 2 {
-		m.messages = append(m.messages, systemStyle.Render(" SHARE ") + "\n" + helpStyle.Render("Share your session with others.\n\nUsage: /share <subcommand> [flags]\nSubcommands: /browser, /tui, /stop\nFlags: --ro (Read-Only), --rw (Read-Write), --to <userID>"))
+		m.messages = append(m.messages, systemStyle.Render(" SHARE ")+"\n"+helpStyle.Render("Share your session with others.\n\nUsage: /share <subcommand> [flags]\nSubcommands: /browser, /tui, /stop\nFlags: --ro (Read-Only), --rw (Read-Write), --to <userID>"))
 		return m, nil
 	}
 
@@ -954,7 +1077,7 @@ func (m *model) handleShareCommand(parts []string) (tea.Model, tea.Cmd) {
 	case "/browser", "browser":
 		id, err := m.brain.ShareSession("browser", permissions, targetUser, allowedClients)
 		if err != nil {
-			m.messages = append(m.messages, errorStyle.Render(" ERROR ") + " " + err.Error())
+			m.messages = append(m.messages, errorStyle.Render(" ERROR ")+" "+err.Error())
 		} else {
 			shareUrl := fmt.Sprintf("%s/shared/%s", DefaultBaseURI, id)
 			permDesc := "Read-Only"
@@ -965,12 +1088,12 @@ func (m *model) handleShareCommand(parts []string) (tea.Model, tea.Cmd) {
 			if targetUser != "" {
 				msg = fmt.Sprintf("Session shared to user %s (%s)!", targetUser, permDesc)
 			}
-			m.messages = append(m.messages, systemStyle.Render(" SHARE ") + "\n" + helpStyle.Render(msg) + "\n" + aiStyle.Render(shareUrl))
+			m.messages = append(m.messages, systemStyle.Render(" SHARE ")+"\n"+helpStyle.Render(msg)+"\n"+aiStyle.Render(shareUrl))
 		}
 	case "/tui", "tui":
 		id, err := m.brain.ShareSession("tui", permissions, targetUser, allowedClients)
 		if err != nil {
-			m.messages = append(m.messages, errorStyle.Render(" ERROR ") + " " + err.Error())
+			m.messages = append(m.messages, errorStyle.Render(" ERROR ")+" "+err.Error())
 		} else {
 			permDesc := "Read-Only"
 			if permissions == "rw" {
@@ -980,10 +1103,10 @@ func (m *model) handleShareCommand(parts []string) (tea.Model, tea.Cmd) {
 			if targetUser != "" {
 				msg = fmt.Sprintf("Session shared for user %s (%s)!", targetUser, permDesc)
 			}
-			m.messages = append(m.messages, systemStyle.Render(" SHARE ") + "\n" + helpStyle.Render(msg) + "\n" + subtleStyle.Render(fmt.Sprintf("Recipients can run: /connect /join auracle://%s", id)))
+			m.messages = append(m.messages, systemStyle.Render(" SHARE ")+"\n"+helpStyle.Render(msg)+"\n"+subtleStyle.Render(fmt.Sprintf("Recipients can run: /connect /join auracle://%s", id)))
 		}
 	case "/stop", "stop":
-		m.messages = append(m.messages, systemStyle.Render(" SHARE ") + "\n" + helpStyle.Render("Sharing stopped."))
+		m.messages = append(m.messages, systemStyle.Render(" SHARE ")+"\n"+helpStyle.Render("Sharing stopped."))
 	default:
 		m.messages = append(m.messages, errorStyle.Render(" Unknown SHARE subcommand: ")+sub)
 	}

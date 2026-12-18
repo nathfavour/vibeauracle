@@ -20,6 +20,7 @@ require (
 	github.com/nathfavour/vibeauracle/reactor v0.0.0-00010101000000-000000000000
 	github.com/nathfavour/vibeauracle/sys v0.0.0
 	github.com/nathfavour/vibeauracle/tooling v0.0.0-00010101000000-000000000000
+	github.com/nathfavour/vibeauracle/mcp v0.0.0
 	github.com/nathfavour/vibeauracle/pkg/ipc v0.0.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/image v0.23.0
@@ -236,3 +237,5 @@ replace github.com/nathfavour/vibeauracle/connect => ../../internal/connect
 replace github.com/nathfavour/vibeauracle/internal/watcher => ../../internal/watcher
 
 replace github.com/nathfavour/vibeauracle/pkg/ipc => ../../pkg/ipc
+
+replace github.com/nathfavour/vibeauracle/mcp => ../../internal/mcp
