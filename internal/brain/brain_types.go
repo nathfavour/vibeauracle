@@ -2,6 +2,7 @@ package brain
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/nathfavour/vibeauracle/auth"
 	"github.com/nathfavour/vibeauracle/connect"
@@ -65,7 +66,9 @@ type Brain struct {
 	activeSessionID string
 	extMgr          *vibe.Manager
 	connector       *connect.Connector
+	connMu          sync.Mutex
 	watcher         *watcher.Watcher
+	watcherOnce     sync.Once
 	mcpMgr          *mcp.Manager
 
 	// Copilot SDK integration

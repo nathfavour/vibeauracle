@@ -33,8 +33,6 @@ func New() *Brain {
 	v, _ := vault.New("vibeauracle", cfg.DataDir)
 	guard := tooling.NewSecurityGuard()
 
-	w, _ := watcher.New()
-
 	b := &Brain{
 		monitor:  sys.NewMonitor(),
 		config:   cfg,
@@ -45,22 +43,7 @@ func New() *Brain {
 		sessions: make(map[string]*tooling.Session),
 		detector: NewLoopDetector(10),
 		extMgr:   vibe.NewManager(cfg.DataDir),
-		watcher:  w,
 	}
-
-	if w != nil {
-		cwd, _ := os.Getwd()
-		_ = w.AddRoot(cwd)
-		w.SubscribeFunc(func(e watcher.Event) {
-			if b.OnFilesystemEvent != nil {
-				b.OnFilesystemEvent(e)
-			}
-		})
-		w.Start()
-	}
-
-	conn, _ := connect.NewConnector(context.Background())
-	b.connector = conn
 
 	_ = b.extMgr.LoadAll()
 	_ = b.extMgr.InitializeDefaults()
@@ -133,8 +116,15 @@ func New() *Brain {
 }
 
 func (b *Brain) Shutdown() error {
-	if b.connector != nil {
-		_ = b.connector.Close()
+	b.connMu.Lock()
+	conn := b.connector
+	b.connector = nil
+	b.connMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if b.watcher != nil {
+		b.watcher.Stop()
 	}
 	if b.mcpMgr != nil {
 		_ = b.mcpMgr.Close()
@@ -151,18 +141,44 @@ func (b *Brain) MCP() *mcp.Manager { return b.mcpMgr }
 // Tools exposes the tool registry.
 func (b *Brain) Tools() *tooling.Registry { return b.tools }
 
-func (b *Brain) StartConnector() string {
+func (b *Brain) ensureConnector() *connect.Connector {
+	b.connMu.Lock()
+	defer b.connMu.Unlock()
 	if b.connector == nil {
-		return ""
+		conn, _ := connect.NewConnector(context.Background())
+		b.connector = conn
 	}
-	return b.connector.GetAddress()
+	return b.connector
 }
 
-func (b *Brain) GetConnectorAddress() string {
-	if b.connector == nil {
+func (b *Brain) StartConnector() string {
+	c := b.ensureConnector()
+	if c == nil {
 		return ""
 	}
-	return b.connector.GetAddress()
+	return c.GetAddress()
+}
+
+func (b *Brain) GetConnectorAddress() string { return b.StartConnector() }
+
+// StartWatcher lazily starts filesystem watching for interactive sessions.
+func (b *Brain) StartWatcher() {
+	b.watcherOnce.Do(func() {
+		w, err := watcher.New()
+		if err != nil || w == nil {
+			return
+		}
+		if cwd, err := os.Getwd(); err == nil {
+			_ = w.AddRoot(cwd)
+		}
+		w.SubscribeFunc(func(e watcher.Event) {
+			if b.OnFilesystemEvent != nil {
+				b.OnFilesystemEvent(e)
+			}
+		})
+		b.watcher = w
+		w.Start()
+	})
 }
 
 func (b *Brain) GetVault() *vault.Vault {
@@ -170,10 +186,11 @@ func (b *Brain) GetVault() *vault.Vault {
 }
 
 func (b *Brain) ShareSession(sessionType, permissions, targetUser string, allowedClients []string) (string, error) {
-	if b.connector == nil {
+	c := b.ensureConnector()
+	if c == nil {
 		return "", fmt.Errorf("connector not initialized")
 	}
-	sess := b.connector.CreateSharedSession(sessionType, permissions, targetUser, allowedClients)
+	sess := c.CreateSharedSession(sessionType, permissions, targetUser, allowedClients)
 	return sess.ID, nil
 }
 

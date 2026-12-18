@@ -51,9 +51,16 @@ func (b *Brain) DiscoverSkills() []SkillInfo {
 			}
 		}
 
-		// Skip hidden directories except .agent
-		if info.IsDir() && info.Name() != ".agent" && len(info.Name()) > 1 && info.Name()[0] == '.' {
-			return filepath.SkipDir
+		if info.IsDir() {
+			name := info.Name()
+			// Skip hidden directories except .agent, plus heavy vendor/build trees.
+			if name != ".agent" && len(name) > 1 && name[0] == '.' {
+				return filepath.SkipDir
+			}
+			switch name {
+			case "node_modules", "vendor", "target", "dist", "build", ".venv":
+				return filepath.SkipDir
+			}
 		}
 
 		return nil

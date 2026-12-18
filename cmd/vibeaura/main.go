@@ -68,8 +68,8 @@ var rootCmd = &cobra.Command{
 	Long: `vibe auracle is a keyboard-centric interface that unifies the terminal, 
 	the IDE, and the AI assistant into a single system-aware experience.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		// Skip for update command itself or system-install to avoid recursion
-		if cmd.Name() == "update" || cmd.Name() == "system-install" {
+		// Background update checks only make sense for the interactive TUI.
+		if cmd.Parent() != nil {
 			return
 		}
 
@@ -123,6 +123,28 @@ var (
 	restartCmd = &cobra.Command{Use: "restart", Short: "Restart VibeAuracle"}
 )
 
+// needsBrain reports whether an invocation requires the full cognitive brain.
+// Utility commands dispatch straight through Cobra for fast startup.
+func needsBrain(args []string) bool {
+	for _, a := range args {
+		if a == "" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if a == "--version" || a == "-v" || a == "--help" || a == "-h" {
+				return false
+			}
+			continue
+		}
+		switch a {
+		case "mcp", "kylrix", "version", "config", "completion", "help", "uninstall", "rollback", "update", "system-install":
+			return false
+		}
+		return true
+	}
+	return true // bare invocation launches the TUI
+}
+
 func main() {
 	// Handle special setup command first to avoid recursion or unnecessary brain initialization
 	if len(os.Args) > 1 && os.Args[1] == "system-install" {
@@ -130,16 +152,24 @@ func main() {
 		os.Exit(0)
 	}
 
-	ensureInstalled(false)
-
-	// 1. Initialize Core Brain (loads extensions, configs, etc.)
-	b := brain.New()
-
 	// 2. Setup CLI Context
 	rootCmd.SetOut(NewColorWriter(os.Stdout))
 	rootCmd.SetErr(NewColorWriter(os.Stderr))
 	rootCmd.PersistentFlags().StringVar(&resumeStateFile, "resume-state", "", "Internal use: resume state from file")
 	rootCmd.PersistentFlags().MarkHidden("resume-state")
+
+	// Fast path: utility commands never initialize the brain, extensions,
+	// connector, watcher, skills or provider discovery.
+	if !needsBrain(os.Args[1:]) {
+		if err := rootCmd.Execute(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// 1. Initialize Core Brain (loads extensions, configs, etc.)
+	b := brain.New()
 
 	// 3. Define Main Interactive Loop
 
@@ -148,6 +178,7 @@ func main() {
 		doctor.Start()
 
 		ensureDaemonRunning(b)
+		b.StartWatcher()
 
 		// Inject Status Reporting into Tooling
 

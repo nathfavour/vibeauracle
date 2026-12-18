@@ -103,6 +103,9 @@ func defaultIgnorePatterns() []string {
 		"*~",
 		".DS_Store",
 		"*.log",
+		"target",
+		"dist",
+		"build",
 	}
 }
 
