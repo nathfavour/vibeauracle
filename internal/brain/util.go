@@ -65,16 +65,7 @@ func ShortenModelName(name string) string {
 
 // CleanResponse removes thinking blocks and tool calls from the response text.
 func CleanResponse(raw string) string {
-	// 1. Remove <thought> blocks (DeepSeek / Reasoning style)
-	reThought := regexp.MustCompile(`(?s)<thought>.*?</thought>`)
-	cleaned := reThought.ReplaceAllString(raw, "")
-
-	// 2. Remove tool call blocks (fenced JSON with "tool":)
-	// This ensures third-party apps don't get "broken" by internal agent JSON.
-	reTool := regexp.MustCompile(`(?s)[\n\s]*` + "```" + `json\s*\{.*?"tool":\s*".*?".*?\}[\n\s]*` + "```" + `[\n\s]*`)
-	cleaned = reTool.ReplaceAllString(cleaned, "\n")
-
-	return strings.TrimSpace(cleaned)
+	return CleanResponseWithParsed(raw, ParseToolCalls(raw))
 }
 
 // ExtractReasoning extracts the content of <thought> blocks if they exist.
