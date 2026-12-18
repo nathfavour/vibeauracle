@@ -35,14 +35,10 @@ func New(serviceName string, dataDir string) (*Vault, error) {
 // Set stores a secret in the OS keyring or fallback file
 func (v *Vault) Set(key, value string) error {
 	if v.ring != nil {
-		err := v.ring.Set(keyring.Item{
-			Key:  key,
-			Data: []byte(value),
-		})
-		if err == nil {
+		if err := ringSet(v.ring, keyring.Item{Key: key, Data: []byte(value)}); err == nil {
 			return nil
 		}
-		// If keyring set fails, fall through to file fallback
+		// If keyring set fails or panics, fall through to file fallback
 	}
 
 	v.mu.Lock()
@@ -50,7 +46,7 @@ func (v *Vault) Set(key, value string) error {
 
 	secrets := make(map[string]string)
 	if data, err := os.ReadFile(v.fallbackPath); err == nil {
-		json.Unmarshal(data, &secrets)
+		_ = json.Unmarshal(data, &secrets)
 	}
 
 	secrets[key] = value
@@ -58,18 +54,38 @@ func (v *Vault) Set(key, value string) error {
 	if err != nil {
 		return fmt.Errorf("marshaling secrets: %w", err)
 	}
+	if err := os.MkdirAll(filepath.Dir(v.fallbackPath), 0700); err != nil {
+		return fmt.Errorf("creating secrets directory: %w", err)
+	}
 
 	return os.WriteFile(v.fallbackPath, data, 0600)
+}
+
+func ringSet(ring keyring.Keyring, item keyring.Item) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("keyring set panicked: %v", r)
+		}
+	}()
+	return ring.Set(item)
+}
+
+func ringGet(ring keyring.Keyring, key string) (item keyring.Item, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("keyring get panicked: %v", r)
+		}
+	}()
+	return ring.Get(key)
 }
 
 // Get retrieves a secret from the OS keyring or fallback file
 func (v *Vault) Get(key string) (string, error) {
 	if v.ring != nil {
-		item, err := v.ring.Get(key)
-		if err == nil {
+		if item, err := ringGet(v.ring, key); err == nil {
 			return string(item.Data), nil
 		}
-		// If keyring get fails (e.g. not found), check fallback
+		// If keyring get fails or panics, check fallback
 	}
 
 	v.mu.RLock()
