@@ -6,39 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nathfavour/vibeauracle/copilot"
 	"github.com/nathfavour/vibeauracle/internal/doctor"
 	"github.com/nathfavour/vibeauracle/prompt"
 	"github.com/nathfavour/vibeauracle/tooling"
 )
-
-// registerToolsWithCopilot bridges VibeAuracle tools to the Copilot SDK.
-func (b *Brain) registerToolsWithCopilot() {
-	bridge := copilot.NewToolBridge()
-
-	// Get core tools from the registry
-	for _, t := range b.tools.List() {
-		tool := t
-		if false {
-			continue
-		}
-		meta := t.Metadata()
-		bridge.AddTool(copilot.VibeToolDefinition{
-			Name:        meta.Name,
-			Description: meta.Description,
-			Parameters:  meta.Parameters,
-			Execute: func(ctx context.Context, args json.RawMessage) (string, error) {
-				result, err := tool.Execute(ctx, args)
-				if err != nil {
-					return "", err
-				}
-				return result.Content, nil
-			},
-		})
-	}
-
-	b.copilotProvider.RegisterTools(bridge)
-}
 
 func (b *Brain) executeToolCalls(ctx context.Context, input string, intent prompt.Intent) (bool, string, error, error) {
 	var results []string

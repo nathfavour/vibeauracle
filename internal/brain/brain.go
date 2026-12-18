@@ -11,7 +11,6 @@ import (
 	"github.com/nathfavour/vibeauracle/auth"
 	"github.com/nathfavour/vibeauracle/connect"
 	vcontext "github.com/nathfavour/vibeauracle/context"
-	"github.com/nathfavour/vibeauracle/copilot"
 	"github.com/nathfavour/vibeauracle/internal/doctor"
 	"github.com/nathfavour/vibeauracle/internal/vibe"
 	"github.com/nathfavour/vibeauracle/internal/watcher"
@@ -65,37 +64,8 @@ func New() *Brain {
 		}()
 	}
 
-	// Detect the best available provider before constructing it once.
-	if auth.IsGeminiCLIInstalled() {
-		changed := false
-		if !cfg.Model.UserConfigured && cfg.Model.Provider != "gemini-cli" {
-			cfg.Model.Provider = "gemini-cli"
-			cfg.Model.Name = "" // Let provider resolve from CLI settings
-			changed = true
-		}
-		if changed {
-			_ = cm.Save(cfg)
-		}
-	} else if copilot.IsAvailable() {
-		changed := false
-		if !cfg.Model.UserConfigured && cfg.Model.Provider != "copilot-sdk" {
-			cfg.Model.Provider = "copilot-sdk"
-			cfg.Model.Name = "gpt-4o"
-			changed = true
-		}
-		if !cfg.Agent.UserConfigured && cfg.Agent.Mode != "sdk" {
-			cfg.Agent.Mode = "sdk"
-			changed = true
-		}
-		if changed {
-			_ = cm.Save(cfg)
-		}
-	} else if (cfg.Model.Provider == "ollama" || cfg.Model.Provider == "") && (cfg.Model.Name == "llama3" || cfg.Model.Name == "") && !cfg.Model.UserConfigured {
-		if token, _ := auth.GetGithubCLIToken(); token != "" {
-			cfg.Model.Provider = "github-copilot"
-			cfg.Model.Name = "gpt-4o"
-			_ = cm.Save(cfg)
-		}
+	if b.normalizeConfig() {
+		_ = cm.Save(cfg)
 	}
 
 	b.initProvider()
@@ -132,9 +102,6 @@ func (b *Brain) Shutdown() error {
 	}
 	if b.mcpMgr != nil {
 		_ = b.mcpMgr.Close()
-	}
-	if b.copilotProvider != nil {
-		return b.copilotProvider.Stop()
 	}
 	return nil
 }
@@ -221,36 +188,18 @@ func (b *Brain) Process(ctx context.Context, reqObj interface{}) (interface{}, e
 	if req.Intent == "completion" {
 		activeModel := b.model
 		if req.Provider != "" {
-			configMap := map[string]string{
-				"model": req.Model,
+			provider, configMap, err := b.providerConfigFor(req.Provider, req.Model)
+			if err != nil {
+				return Response{}, err
 			}
-			configMap["endpoint"] = b.config.Model.Endpoint
-			configMap["base_url"] = b.config.Model.Endpoint
-
-			if b.vault != nil {
-				if token, err := b.vault.Get("github_models_pat"); err == nil {
-					configMap["token"] = token
-				}
-				if key, err := b.vault.Get("openai_api_key"); err == nil && key != "" {
-					configMap["api_key"] = key
-					configMap["provider_type"] = "openai"
-				}
-			}
-
-			if configMap["token"] == "" {
-				if token, _ := auth.GetGithubCLIToken(); token != "" {
-					configMap["token"] = token
-				}
-			}
-
-			p, err := model.GetProvider(req.Provider, configMap)
+			p, err := model.GetProvider(provider, configMap)
 			if err != nil {
 				return Response{}, fmt.Errorf("initializing custom provider %s: %w", req.Provider, err)
 			}
 			activeModel = model.New(p)
 		}
 
-		if activeModel == nil {
+		if activeModel == nil || activeModel.Provider() == nil {
 			return Response{}, fmt.Errorf("no model available for completion")
 		}
 
@@ -278,38 +227,18 @@ func (b *Brain) Process(ctx context.Context, reqObj interface{}) (interface{}, e
 		if !silent {
 			tooling.ReportStatus("🔌", "adapter", fmt.Sprintf("Using adapter: %s", req.Provider))
 		}
-		configMap := map[string]string{
-			"model": req.Model,
+		provider, configMap, err := b.providerConfigFor(req.Provider, req.Model)
+		if err != nil {
+			return Response{}, err
 		}
-		// Hydrate with necessary common configs (endpoint, etc)
-		configMap["endpoint"] = b.config.Model.Endpoint
-		configMap["base_url"] = b.config.Model.Endpoint
-
-		// Credentials from vault
-		if b.vault != nil {
-			if token, err := b.vault.Get("github_models_pat"); err == nil {
-				configMap["token"] = token
-			}
-			if key, err := b.vault.Get("openai_api_key"); err == nil && key != "" {
-				configMap["api_key"] = key
-				configMap["provider_type"] = "openai"
-			}
-		}
-
-		if configMap["token"] == "" {
-			if token, _ := auth.GetGithubCLIToken(); token != "" {
-				configMap["token"] = token
-			}
-		}
-
-		p, err := model.GetProvider(req.Provider, configMap)
+		p, err := model.GetProvider(provider, configMap)
 		if err != nil {
 			return Response{}, fmt.Errorf("initializing custom provider %s: %w", req.Provider, err)
 		}
 		activeModel = model.New(p)
 	}
 
-	if activeModel == nil && !b.usingCopilotSDK {
+	if activeModel == nil || activeModel.Provider() == nil {
 		if !silent {
 			tooling.ReportStatus("❌", "error", "No AI model configured")
 		}
@@ -410,46 +339,9 @@ User Request (Thread ID: %s):
 %s`, contextStr, recentHistory, snapshot.WorkingDir, toolDefs, req.ID, req.Content)
 	}
 
-	if b.config.Agent.Mode == "sdk" && b.usingCopilotSDK && b.copilotProvider != nil {
-		if !silent {
-			tooling.ReportStatus("🚀", "agent-sdk", "Delegating task to native Copilot SDK runtime...")
-		}
-		resp, reasoning, usage, err := b.copilotProvider.Generate(ctx, augmentedPrompt, true)
-		if err != nil {
-			if !silent {
-				tooling.ReportStatus("❌", "error", fmt.Sprintf("SDK Agent error: %v", err))
-			}
-			return Response{}, fmt.Errorf("sdk agent execution: %w", err)
-		}
-		if !silent {
-			tooling.ReportStatus("✅", "done", "SDK Agent completed task")
-		}
-		_ = b.memory.Store(req.ID, resp)
-		_ = b.StoreState(sessionID+"_obj", session)
-		return Response{
-			Content:   resp,
-			Reasoning: reasoning,
-			Metadata: map[string]interface{}{
-				"recommendations": recs,
-				"usage":           usage,
-			},
-		}, nil
-	}
-
 	if b.config.Agent.Mode == "auracle" || b.config.Agent.Mode == "vibe" {
 		if !silent {
 			tooling.ReportStatus("🔮", "agent-auracle", "Executing via internal Auracle...")
-		}
-	}
-
-	if b.config.Agent.Mode == "gemini" {
-		if !silent {
-			tooling.ReportStatus("✨", "agent-gemini", "Executing via native Gemini engine...")
-		}
-		// Ensure we are using the gemini-cli provider if in gemini agent mode
-		if b.config.Model.Provider != "gemini-cli" {
-			b.config.Model.Provider = "gemini-cli"
-			b.initProvider()
 		}
 	}
 
@@ -491,48 +383,24 @@ User Request (Thread ID: %s):
 		var usage model.Usage
 		var generateErr error
 
-		if b.usingCopilotSDK && b.copilotProvider != nil {
-			generateErr = backoff.Retry(func() error {
-				var err error
-				var cUsage copilot.Usage
-				resp, reasoning, cUsage, err = b.copilotProvider.Generate(ctx, history, true)
-				usage = model.Usage{
-					InputTokens:  cUsage.InputTokens,
-					OutputTokens: cUsage.OutputTokens,
-					TotalTokens:  cUsage.TotalTokens,
-					Cost:         cUsage.Cost,
+		generateErr = backoff.Retry(func() error {
+			var err error
+			var gen model.GeneratedResponse
+			gen, err = activeModel.Provider().Generate(ctx, history)
+			resp = gen.Content
+			reasoning = gen.Reasoning
+			usage = gen.Usage
+			if err != nil {
+				if ctx.Err() != nil {
+					return backoff.Permanent(err)
 				}
-				if err != nil {
-					if ctx.Err() != nil {
-						return backoff.Permanent(err)
-					}
-					if !silent {
-						tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying (SDK)... (%v)", err))
-					}
-					return err
+				if !silent {
+					tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying thinking... (%v)", err))
 				}
-				return nil
-			}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
-		} else {
-			generateErr = backoff.Retry(func() error {
-				var err error
-				var gen model.GeneratedResponse
-				gen, err = activeModel.Provider().Generate(ctx, history)
-				resp = gen.Content
-				reasoning = gen.Reasoning
-				usage = gen.Usage
-				if err != nil {
-					if ctx.Err() != nil {
-						return backoff.Permanent(err)
-					}
-					if !silent {
-						tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying thinking... (%v)", err))
-					}
-					return err
-				}
-				return nil
-			}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
-		}
+				return err
+			}
+			return nil
+		}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
 
 		if generateErr != nil {
 			if !silent {

@@ -3,15 +3,14 @@ package brain
 import (
 	"fmt"
 
-	"github.com/nathfavour/vibeauracle/auth"
 	"github.com/nathfavour/vibeauracle/internal/vibe"
 	"github.com/nathfavour/vibeauracle/sys"
 )
 
-// SetAgentMode switches between 'vibe', 'sdk', 'gemini', and 'custom' agentic runtimes
+// SetAgentMode switches between 'auracle'/'vibe' and 'custom' agentic runtimes.
 func (b *Brain) SetAgentMode(mode string) error {
-	if mode != "vibe" && mode != "sdk" && mode != "custom" && mode != "gemini" {
-		return fmt.Errorf("invalid agent mode: %s (must be 'vibe', 'sdk', 'gemini', or 'custom')", mode)
+	if mode != "auracle" && mode != "vibe" && mode != "custom" {
+		return fmt.Errorf("invalid agent mode: %s (must be 'auracle', 'vibe', or 'custom')", mode)
 	}
 	b.config.Agent.Mode = mode
 	b.config.Agent.UserConfigured = true
@@ -45,14 +44,6 @@ func (b *Brain) SetActiveCustomAgent(name string) error {
 		}
 	}
 	return fmt.Errorf("custom agent '%s' not found", name)
-}
-
-// GetIdentity returns the current user identity if available
-func (b *Brain) GetIdentity() string {
-	if b.config.Model.Provider == "github-copilot" || b.config.Model.Provider == "github-models" {
-		return auth.GetGithubUser()
-	}
-	return ""
 }
 
 // Extensions returns the list of loaded extensions

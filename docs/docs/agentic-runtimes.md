@@ -15,14 +15,14 @@ The **Vibe Agent** is our artisan internal loop.
 - **Customizability**: Uses our own internal prompt layering and tool selection heuristics.
 - **Best for**: System-intimate tasks where you want full control and visibility.
 
-## 🚀 Copilot SDK Agent (`/agent /sdk`)
+## 🔮 Auracle Agent (`/agent /auracle`)
 
-The **Copilot SDK Agent** leverages the official GitHub Copilot SDK runtime.
+The **Auracle Agent** is our default system-intimate agent loop, optimized for autonomous engineering tasks.
 
-- **Native Intelligence**: Delegates multi-step reasoning to GitHub's proprietary agentic engine.
-- **Deep Tool-Intimacy**: Uses native SDK tool calling for higher reliability in complex tasks.
-- **Zero-Config Auth**: Automatically uses your `gh` CLI credentials.
-- **Best for**: High-stakes engineering, complex code refactoring, and secure tasks.
+- **Autonomy**: Independently analyzes and improves your repository.
+- **Transparency**: Every step of the thought process is visible in the TUI.
+- **Loop Detection**: Features a custom heuristic loop detector that prevents runaway agent executions.
+- **Best for**: High-stakes engineering, complex refactoring, and autonomous tasks.
 
 ## 👤 Custom Agent (`/agent /custom`)
 
@@ -39,7 +39,7 @@ The **Copilot SDK Agent** leverages the official GitHub Copilot SDK runtime.
 
 You can toggle between engines on the fly in the TUI:
 ```bash
-/agent /sdk
+/agent /auracle
 /agent /vibe
 ```
 VibeAuracle intelligently remembers your manual choice and won't override it with auto-defaults.

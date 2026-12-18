@@ -93,7 +93,7 @@ External tools can tell VibeAuracle to connect to a new MCP server via the IPC s
 ```
 
 ### 3. Custom Agent Engines
-If VibeAuracle's internal "Vibe" engine or the Copilot "SDK" engine doesn't fit your needs, you can register a **Custom Agent**. This allows you to define a proprietary reasoning loop while still leveraging VibeAuracle's system-intimate tools and context.
+If VibeAuracle's internal "Vibe" or "Auracle" engine doesn't fit your needs, you can register a **Custom Agent**. This allows you to define a proprietary reasoning loop while still leveraging VibeAuracle's system-intimate tools and context.
 
 ## Data & Persistence
 

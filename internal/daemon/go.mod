@@ -19,10 +19,8 @@ require (
 
 replace github.com/nathfavour/vibeauracle/brain => ../brain
 replace github.com/nathfavour/vibeauracle/sys => ../sys
-replace github.com/nathfavour/vibeauracle/copilot => ../copilot
 replace github.com/nathfavour/vibeauracle/prompt => ../prompt
 replace github.com/nathfavour/vibeauracle/vault => ../vault
 replace github.com/nathfavour/vibeauracle/context => ../context
 replace github.com/nathfavour/vibeauracle/tooling => ../tooling
-replace github.com/github/copilot-sdk/go => ../copilot-sdk-go
 replace github.com/nathfavour/vibeauracle/auth => ../auth

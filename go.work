@@ -9,8 +9,6 @@ use (
 	./internal/brain
 	./internal/connect
 	./internal/context
-	./internal/copilot
-	./internal/copilot-sdk-go
 	./internal/daemon
 	./internal/doctor
 	./internal/mcp

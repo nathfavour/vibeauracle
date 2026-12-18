@@ -28,9 +28,9 @@ func ClassifyIntent(userText string) Intent {
 	}
 
 	// Question / explanation intent
-	if strings.HasSuffix(text, "?") || 
-		strings.HasPrefix(text, "why ") || 
-		strings.HasPrefix(text, "what ") || 
+	if strings.HasSuffix(text, "?") ||
+		strings.HasPrefix(text, "why ") ||
+		strings.HasPrefix(text, "what ") ||
 		strings.HasPrefix(text, "how ") ||
 		strings.HasPrefix(text, "who ") ||
 		strings.HasPrefix(text, "where ") ||

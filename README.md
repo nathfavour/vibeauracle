@@ -4,7 +4,7 @@
   # vibe auracle
   **Aura vibe with the coolest CLI coding oracle**
 
-  *VibeAuracle aims for total model-intimacy: a unified gateway for every AI in existence—from Claude Code and Copilot to its native Auracle agent.*
+  *VibeAuracle aims for total model-intimacy: a unified gateway for local Ollama models, OpenRouter, and any OpenAI-compatible BYOK endpoint.*
 
   > [!IMPORTANT]
   > **🔮 AURACLE MODE**: Press `Ctrl + Y` to enable an autonomous, human-like agentic loop that independently analyzes and improves your repository. It assumes its own personality to handle issues and patterns with zero user interference.
@@ -58,9 +58,8 @@ Vibeaura is a lifelong project for me. Almost a decade ago, I told my brother "p
 ## 🤖 Modular Agentic Runtimes
 VibeAuracle is a multi-engine orchestrator. Choose the runtime that fits your task:
 
-- **🔮 Auracle (`/agent /auracle`)**: Our artisan internal loop (formerly Vibe Agent). Highly transparent, uses custom heuristic loop-detection, and optimized for system-intimate tasks.
-- **🚀 Copilot SDK Agent (`/agent /sdk`)**: Native GitHub Copilot SDK runtime. Delegates multi-step reasoning to the official GitHub agentic engine for deep tool-intimacy and secure, high-stakes engineering.
-  > *I say **native** out of gratitude: coming from a third-world country, the GitHub Education plan provided tools I could never have afforded, giving me the headstart that made me who I am today.*
+- **🎨 Vibe Agent (`/agent /vibe`)**: Our artisan internal loop. Highly transparent, uses custom heuristic loop-detection, and optimized for system-intimate tasks.
+- **🔮 Auracle (`/agent /auracle`)**: Our default autonomous agent loop for system-intimate engineering tasks.
 - **🌌 Agentic Vibes (`/agent /custom`)**: Specialized **Vibes** that come with their own agentic capabilities. Register specialized personas with custom system prompts and restricted toolsets to create focused experts for specific workflows.
 
 Use the `/agent` command in the TUI to toggle between engines on the fly.
@@ -69,7 +68,7 @@ Use the `/agent` command in the TUI to toggle between engines on the fly.
 - **Keyboard-Centric**: Designed for speed and fluid terminal workflows.
 - **Deep Integration**: Real-time awareness of system stats, files, and Git state.
 - **Universal Updates**: Seamless, background updates tracking Git SHAs directly.
-- **Multi-Provider**: Works with Ollama, OpenAI, and GitHub Models out of the box.
+- **Multi-Provider**: Works with Ollama, OpenRouter, and BYOK (OpenAI-compatible) endpoints out of the box.
 - **Cleanup First**: First-class `uninstall` support to preserve privacy and system hygiene.
 
 ---

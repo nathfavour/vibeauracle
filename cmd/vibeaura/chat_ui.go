@@ -475,10 +475,6 @@ func (m *model) renderSuggestions() string {
 			name = shortenModelName(modelName)
 			dir = provider
 
-			// Shorten provider names for UI
-			if dir == "github-models" {
-				dir = "github"
-			}
 		} else {
 			if m.triggerChar == "/" {
 				name = s

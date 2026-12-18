@@ -8,7 +8,7 @@ VibeAuracle is not just a CLI; it's a "God-tier" engineering companion that unif
 
 ### Core Philosophy
 1.  **System Intimacy**: The agent must be aware of the environment (CWD, CPU, VRAM, OS) before suggesting or taking action.
-2.  **Modular Runtimes**: We support multiple agentic engines (Internal Vibe loop, official Copilot SDK, and custom personas).
+2.  **Modular Runtimes**: We support multiple agentic engines (internal Vibe loop, Auracle, and custom personas).
 3.  **Keyboard-First**: The UI (TUI) is optimized for speed and fluidity, using the Bubble Tea framework.
 4.  **Hexagonal Architecture**: The core logic (`internal/brain`) is decoupled from adapters (providers, tools, UI) to allow infinite extensibility.
 
@@ -24,7 +24,7 @@ VibeAuracle is not just a CLI; it's a "God-tier" engineering companion that unif
 -   **No Unauthorized PRs**: NEVER create, submit, or merge Pull Requests without explicit, per-action permission from the user.
 -   **Branch Management**: NEVER create new feature branches or delete any existing branches. All work must be performed on the branch designated by the user.
 -   **Automated Commits**: We leverage **autocommiter**, an external tool, to manage commits to GitHub for this project. This prevents human and/or AI agents from being confused by changes that are already committed/synced without manual `git commit` calls.
--   **Agentic Responsibility**: When acting as an agent, prioritize `executeToolCalls` for multi-step tasks. Use the official Copilot SDK runtime (`/agent /sdk`) for high-stakes engineering.
+-   **Agentic Responsibility**: When acting as an agent, prioritize `executeToolCalls` for multi-step tasks. Use the Auracle agent mode (`/agent /auracle`) for high-stakes engineering.
 
 ## 🧠 Specialized Skills
 
@@ -38,9 +38,9 @@ We maintain localized expertise in `.agent/skills/`. Refer to these for specific
 
 - `cmd/vibeaura`: The TUI and CLI entry point.
 - `internal/brain`: The cognitive orchestrator (The Brain).
-- `internal/copilot`: Bridge to the official GitHub Copilot SDK.
+- `internal/daemon`: Background IPC server for external tools.
 - `internal/sys`: Hardware awareness and filesystem abstraction.
-- `internal/model`: Unified interface for multiple AI providers (Ollama, OpenAI, GitHub).
+- `internal/model`: Unified interface for Ollama, OpenRouter, and BYOK providers.
 - `pkg/vibe`: Public SDK for extensions.
 
 ---

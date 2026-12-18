@@ -42,7 +42,7 @@ If you run `vibeaura direct` without a prompt, it enters a lightweight, raw REPL
 ### Flags
 - `-v, --verbose`: Enable detailed status reporting (logs the "Thinking" steps).
 - `-n, --non-interactive`: Exit immediately after processing the prompt (default when piping).
-- `-a, --agent`: Override the agent engine for this command (e.g., `-a sdk`).
+- `-a, --agent`: Override the agent engine for this command (e.g., `-a auracle`).
 
 ## TUI Commands (Inside the Chat)
 
@@ -50,7 +50,7 @@ When you are inside the interactive TUI, you can use slash commands to control t
 
 ### Agent Control
 - `/agent /vibe`: Switch to the internal Vibe agent.
-- `/agent /sdk`: Switch to the GitHub Copilot SDK agent.
+- `/agent /auracle`: Switch to the autonomous Auracle agent.
 - `/agent /custom`: Manage custom agent personas.
 
 ### Session Management

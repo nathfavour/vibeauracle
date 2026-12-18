@@ -36,7 +36,6 @@ func TestBrain_Process(t *testing.T) {
 	b := New()
 	// Force Vibe mode and mock provider to avoid system dependencies
 	b.config.Agent.Mode = "vibe"
-	b.usingCopilotSDK = false
 	b.model = model.New(&MockProvider{})
 	// Update prompts model as well
 	b.prompts.SetModel(b.model)

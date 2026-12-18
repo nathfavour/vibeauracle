@@ -47,13 +47,13 @@ func TestSetAgentMode(t *testing.T) {
 		config: cfg,
 	}
 
-	err := b.SetAgentMode("sdk")
+	err := b.SetAgentMode("vibe")
 	if err != nil {
 		t.Fatalf("SetAgentMode failed: %v", err)
 	}
 
-	if b.config.Agent.Mode != "sdk" {
-		t.Errorf("expected mode sdk, got %s", b.config.Agent.Mode)
+	if b.config.Agent.Mode != "vibe" {
+		t.Errorf("expected mode vibe, got %s", b.config.Agent.Mode)
 	}
 
 	err = b.SetAgentMode("invalid")

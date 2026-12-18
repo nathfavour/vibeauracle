@@ -103,19 +103,17 @@ func autoUpdateIfAvailable(cfg *sys.Config) {
 }
 
 var (
-	authCmd        = &cobra.Command{Use: "auth", Short: "Manage AI credentials"}
-	authCopilotCmd = &cobra.Command{Use: "github-copilot"}
-	authGithubCmd  = &cobra.Command{Use: "github-models <token>"}
-	authOllamaCmd  = &cobra.Command{Use: "ollama <endpoint>"}
-	authOpenAICmd  = &cobra.Command{Use: "openai <key>"}
+	authCmd           = &cobra.Command{Use: "auth", Short: "Manage AI credentials"}
+	authOllamaCmd     = &cobra.Command{Use: "ollama [endpoint]", Short: "Configure Ollama", Args: cobra.MaximumNArgs(1)}
+	authOpenRouterCmd = &cobra.Command{Use: "openrouter <api-key> [endpoint]", Short: "Configure OpenRouter", Args: cobra.RangeArgs(1, 2)}
+	authBYOKCmd       = &cobra.Command{Use: "byok <api-key> [endpoint]", Short: "Configure an OpenAI-compatible BYOK endpoint", Args: cobra.RangeArgs(1, 2)}
 
 	modelsCmd     = &cobra.Command{Use: "models", Short: "Manage AI models"}
 	modelsListCmd = &cobra.Command{Use: "list"}
-	modelsUseCmd  = &cobra.Command{Use: "use <provider> <model>"}
+	modelsUseCmd  = &cobra.Command{Use: "use <provider> <model>", Args: cobra.ExactArgs(2)}
 
 	agentCmd     = &cobra.Command{Use: "agent", Short: "Select agent engine"}
 	agentVibeCmd = &cobra.Command{Use: "vibe"}
-	agentSDKCmd  = &cobra.Command{Use: "sdk"}
 
 	sysCmd      = &cobra.Command{Use: "sys", Short: "System controls"}
 	sysStatsCmd = &cobra.Command{Use: "stats"}
@@ -156,6 +154,7 @@ func main() {
 	rootCmd.SetErr(NewColorWriter(os.Stderr))
 	rootCmd.PersistentFlags().StringVar(&resumeStateFile, "resume-state", "", "Internal use: resume state from file")
 	rootCmd.PersistentFlags().MarkHidden("resume-state")
+	registerCoreCommands()
 
 	// Fast path: utility commands never initialize the brain, extensions,
 	// connector, watcher, skills or provider discovery.
@@ -231,55 +230,58 @@ func main() {
 	}
 }
 
+func registerCoreCommands() {
+	for _, c := range []*cobra.Command{authOllamaCmd, authOpenRouterCmd, authBYOKCmd, modelsListCmd, modelsUseCmd, agentVibeCmd, sysStatsCmd} {
+		c.Run = func(cmd *cobra.Command, args []string) { _ = cmd.Help() }
+	}
+	rootCmd.AddCommand(authCmd, modelsCmd, agentCmd, sysCmd, restartCmd)
+	authCmd.AddCommand(authOllamaCmd, authOpenRouterCmd, authBYOKCmd)
+	modelsCmd.AddCommand(modelsListCmd, modelsUseCmd)
+	agentCmd.AddCommand(agentVibeCmd)
+	sysCmd.AddCommand(sysStatsCmd)
+}
+
 func setupCommands(b *brain.Brain) {
 	// Auth
 	authCmd.Run = nil // group command
-	rootCmd.AddCommand(authCmd)
-
-	authCopilotCmd.Run = func(cmd *cobra.Command, args []string) {
-		if err := b.SetModel("github-copilot", "gpt-4o"); err != nil {
-			printError(err.Error())
-			os.Exit(1)
-		}
-		printSuccess("GitHub Copilot configured automatically.")
-	}
-	authCmd.AddCommand(authCopilotCmd)
-
-	authGithubCmd.Run = func(cmd *cobra.Command, args []string) {
-		if err := b.StoreSecret("github_models_pat", args[0]); err != nil {
-			printError(err.Error())
-			os.Exit(1)
-		}
-		printSuccess("GitHub Models PAT stored.")
-	}
-	authCmd.AddCommand(authGithubCmd)
 
 	authOllamaCmd.Run = func(cmd *cobra.Command, args []string) {
-		cfg := b.Config().(*sys.Config)
-		cfg.Model.Endpoint = args[0]
-		cfg.Model.Provider = "ollama"
-		cfg.Model.UserConfigured = true
-
-		if err := b.UpdateConfig(cfg); err != nil {
+		endpoint := ""
+		if len(args) > 0 {
+			endpoint = args[0]
+		}
+		if err := b.ConfigureProvider("ollama", "", endpoint, ""); err != nil {
 			printError(err.Error())
 			os.Exit(1)
 		}
-		printSuccess("Ollama endpoint updated and set as active provider.")
+		printSuccess("Ollama configured and set as active provider.")
 	}
 
-	authCmd.AddCommand(authOllamaCmd)
-
-	authOpenAICmd.Run = func(cmd *cobra.Command, args []string) {
-		if err := b.StoreSecret("openai_api_key", args[0]); err != nil {
+	authOpenRouterCmd.Run = func(cmd *cobra.Command, args []string) {
+		endpoint := ""
+		if len(args) > 1 {
+			endpoint = args[1]
+		}
+		if err := b.ConfigureProvider("openrouter", args[0], endpoint, ""); err != nil {
 			printError(err.Error())
 			os.Exit(1)
 		}
-		printSuccess("OpenAI API key stored.")
+		printSuccess("OpenRouter configured and set as active provider.")
 	}
-	authCmd.AddCommand(authOpenAICmd)
+
+	authBYOKCmd.Run = func(cmd *cobra.Command, args []string) {
+		endpoint := ""
+		if len(args) > 1 {
+			endpoint = args[1]
+		}
+		if err := b.ConfigureProvider("byok", args[0], endpoint, ""); err != nil {
+			printError(err.Error())
+			os.Exit(1)
+		}
+		printSuccess("BYOK provider configured and set as active provider.")
+	}
 
 	// Models
-	rootCmd.AddCommand(modelsCmd)
 	modelsListCmd.Run = func(cmd *cobra.Command, args []string) {
 		printInfo("Discovering models...")
 		discoveries, err := b.DiscoverModels(cmd.Context())
@@ -296,7 +298,6 @@ func setupCommands(b *brain.Brain) {
 			printBulletWithMeta(fmt.Sprintf("% -30s", brain.ShortenModelName(d.Name)), d.Provider)
 		}
 	}
-	modelsCmd.AddCommand(modelsListCmd)
 
 	modelsUseCmd.Run = func(cmd *cobra.Command, args []string) {
 		if err := b.SetModel(args[0], args[1]); err != nil {
@@ -305,26 +306,14 @@ func setupCommands(b *brain.Brain) {
 		}
 		printStatus("SWITCHED", args[1])
 	}
-	modelsCmd.AddCommand(modelsUseCmd)
 
 	// Agent
-	rootCmd.AddCommand(agentCmd)
 	agentVibeCmd.Run = func(cmd *cobra.Command, args []string) {
 		b.SetAgentMode("vibe")
 		printStatus("AGENT", "Now using Vibe loop")
 	}
-	agentCmd.AddCommand(agentVibeCmd)
-
-	agentSDKCmd.Run = func(cmd *cobra.Command, args []string) {
-		b.SetAgentMode("sdk")
-		printStatus("AGENT", "Now using SDK loop")
-	}
-	agentCmd.AddCommand(agentSDKCmd)
 
 	// Sys
-
-	rootCmd.AddCommand(sysCmd)
-
 	sysStatsCmd.Run = func(cmd *cobra.Command, args []string) {
 
 		res, _ := b.GetSnapshot()
@@ -340,11 +329,6 @@ func setupCommands(b *brain.Brain) {
 		printKeyValue("CWD", snapshot.WorkingDir)
 
 	}
-
-	sysCmd.AddCommand(sysStatsCmd)
-
-	// Other
-	rootCmd.AddCommand(restartCmd)
 }
 
 func registerDynamicCommands(root *cobra.Command, b *brain.Brain) {

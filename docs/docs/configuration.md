@@ -15,7 +15,7 @@ Use the `config` command to view or update settings:
 vibeaura config
 
 # Change a provider
-vibeaura config model.provider openai
+vibeaura config model.provider byok
 
 # Enable beta updates
 vibeaura config update.beta true
@@ -28,13 +28,12 @@ We provide a specialized `/auth` command in the TUI to manage credentials secure
 | Provider | Command | Requirement |
 |----------|---------|-------------|
 | **Ollama** | `/auth /ollama <endpoint>` | Local Ollama running |
-| **OpenAI** | `/auth /openai <api-key>` | API Key |
-| **GitHub Models** | `/auth /github-models <pat>` | GitHub Personal Access Token |
-| **Copilot SDK** | N/A | Authenticated `gh` CLI |
+| **OpenRouter** | `/auth /openrouter <api-key> [endpoint]` | OpenRouter API Key |
+| **BYOK** | `/auth /byok <api-key> [endpoint]` | API Key for any OpenAI-compatible endpoint |
 
-## Auto-Switching Logic
+## Auto-Configuration
 
-VibeAuracle features an intelligent **Zero-Config Onboarding** system:
-1. It checks if the `copilot` CLI extension is installed.
-2. If detected **and** you haven't manually locked in another provider, it automatically promotes you to `copilot-sdk` and `sdk` agent mode.
-3. If you manually switch (e.g., `/agent /vibe`), the system honors your choice and stops auto-switching.
+VibeAuracle features **Zero-Config Onboarding**:
+1. It defaults to local Ollama with automatic model discovery.
+2. If you haven't manually locked in a provider, it prefers capable local models when available.
+3. If you manually switch provider or model, the system honors your choice and stops auto-switching.

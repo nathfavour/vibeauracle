@@ -514,66 +514,53 @@ func (m *model) handleSlashCommand(cmd string) (tea.Model, tea.Cmd) {
 
 func (m *model) handleAuthCommand(parts []string) (tea.Model, tea.Cmd) {
 	if len(parts) < 2 {
-		m.messages = append(m.messages, systemStyle.Render(" AUTH ")+"\n"+helpStyle.Render("Manage your AI provider credentials.\n\nUsage: /auth <provider> [key/endpoint]\nProviders: /ollama, /github-models, /github-copilot, /copilot-sdk, /openai, /anthropic"))
+		m.messages = append(m.messages, systemStyle.Render(" AUTH ")+"\n"+helpStyle.Render("Manage your AI provider credentials.\n\nUsage: /auth <provider> [key/endpoint]\nProviders: /ollama, /openrouter, /byok"))
 		return m, nil
 	}
 
 	provider := strings.ToLower(parts[1])
 	switch provider {
-	case "/copilot-sdk", "copilot-sdk":
-		m.messages = append(m.messages, systemStyle.Render(" COPILOT SDK ")+"\n"+helpStyle.Render("Using GitHub Copilot SDK. No token required if 'gh' CLI is authenticated.\nTo use BYOK (OpenAI/Anthropic), provide the key for the respective provider (e.g. /auth /openai <key>)"))
 	case "/ollama", "ollama":
+		endpoint := ""
 		if len(parts) > 2 {
-			endpoint := parts[2]
+			endpoint = parts[2]
+		}
+		if err := m.brain.ConfigureProvider("ollama", "", endpoint, ""); err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" CONFIG ERROR ")+"\n"+err.Error())
+		} else {
 			cfg := m.brain.Config().(*sys.Config)
-			cfg.Model.Endpoint = endpoint
-			if err := m.brain.UpdateConfig(cfg); err != nil {
-				m.messages = append(m.messages, errorStyle.Render(" CONFIG ERROR ")+"\n"+err.Error())
-			} else {
-				m.messages = append(m.messages, systemStyle.Render(" OLLAMA ")+"\n"+helpStyle.Render(fmt.Sprintf("Ollama endpoint set to: %s", endpoint)))
-			}
-		} else {
-			m.messages = append(m.messages, systemStyle.Render(" OLLAMA ")+"\n"+helpStyle.Render("Ollama is usually active on http://localhost:11434.\nTo use a custom host: /auth /ollama <endpoint>"))
+			m.messages = append(m.messages, systemStyle.Render(" OLLAMA ")+"\n"+helpStyle.Render(fmt.Sprintf("Ollama active at %s", cfg.Model.Endpoint)))
 		}
-
-	case "/github-models", "github-models":
+	case "/openrouter", "openrouter":
 		if len(parts) > 2 {
-			err := m.brain.StoreSecret("github_models_pat", parts[2])
-			if err != nil {
-				m.messages = append(m.messages, errorStyle.Render(" VAULT ERROR ")+"\n"+err.Error())
-			} else {
-				m.messages = append(m.messages, systemStyle.Render(" GITHUB MODELS ")+"\n"+helpStyle.Render("GitHub Models PAT received and stored securely."))
-			}
-		} else {
-			m.messages = append(m.messages, systemStyle.Render(" GITHUB MODELS ")+"\n"+helpStyle.Render("Special BYOK method for GitHub AI Models.\nUsage: /auth /github-models <your-pat-token>"))
-		}
-	case "/github-copilot", "github-copilot":
-		m.messages = append(m.messages, systemStyle.Render(" GITHUB COPILOT ")+"\n"+errorStyle.Render(" Not yet integrated "))
-	case "/openai", "openai", "/anthropic", "anthropic":
-		if len(parts) > 2 {
-			providerName := strings.TrimPrefix(provider, "/")
-			err := m.brain.StoreSecret(providerName+"_api_key", parts[2])
-			if err != nil {
-				m.messages = append(m.messages, errorStyle.Render(" VAULT ERROR ")+"\n"+err.Error())
-			} else {
-				m.messages = append(m.messages, systemStyle.Render(strings.ToUpper(providerName))+"\n"+helpStyle.Render(fmt.Sprintf("%s API key received and stored securely.", strings.Title(providerName))))
-			}
-
-			// Optional: set custom endpoint if provided as 3rd arg
+			endpoint := ""
 			if len(parts) > 3 {
-				endpoint := parts[3]
-				cfg := m.brain.Config().(*sys.Config)
-				cfg.Model.Endpoint = endpoint
-				if err := m.brain.UpdateConfig(cfg); err == nil {
-					m.messages = append(m.messages, helpStyle.Render("Endpoint set to: "+endpoint))
-				}
+				endpoint = parts[3]
+			}
+			if err := m.brain.ConfigureProvider("openrouter", parts[2], endpoint, ""); err != nil {
+				m.messages = append(m.messages, errorStyle.Render(" AUTH ERROR ")+"\n"+err.Error())
+			} else {
+				m.messages = append(m.messages, systemStyle.Render(" OPENROUTER ")+"\n"+helpStyle.Render("OpenRouter API key stored and provider activated."))
 			}
 		} else {
-			providerTitle := strings.Title(strings.TrimPrefix(provider, "/"))
-			m.messages = append(m.messages, systemStyle.Render(strings.ToUpper(providerTitle))+"\n"+helpStyle.Render(fmt.Sprintf("Usage: /auth %s <api-key> [endpoint]", provider)))
+			m.messages = append(m.messages, systemStyle.Render(" OPENROUTER ")+"\n"+helpStyle.Render("Usage: /auth /openrouter <api-key> [endpoint]"))
+		}
+	case "/byok", "byok":
+		if len(parts) > 2 {
+			endpoint := ""
+			if len(parts) > 3 {
+				endpoint = parts[3]
+			}
+			if err := m.brain.ConfigureProvider("byok", parts[2], endpoint, ""); err != nil {
+				m.messages = append(m.messages, errorStyle.Render(" AUTH ERROR ")+"\n"+err.Error())
+			} else {
+				m.messages = append(m.messages, systemStyle.Render(" BYOK ")+"\n"+helpStyle.Render("API key stored and OpenAI-compatible provider activated."))
+			}
+		} else {
+			m.messages = append(m.messages, systemStyle.Render(" BYOK ")+"\n"+helpStyle.Render("Usage: /auth /byok <api-key> [endpoint]"))
 		}
 	default:
-		m.messages = append(m.messages, systemStyle.Render(" AUTH ")+"\n"+errorStyle.Render(fmt.Sprintf(" Provider '%s' not yet integrated ", provider)))
+		m.messages = append(m.messages, systemStyle.Render(" AUTH ")+"\n"+errorStyle.Render(fmt.Sprintf(" Unsupported provider '%s'. Use /ollama, /openrouter or /byok. ", provider)))
 	}
 
 	m.viewport.SetContent(m.renderMessages())
@@ -645,7 +632,7 @@ func (m *model) handleAgentCommand(parts []string) (tea.Model, tea.Cmd) {
 		if cfg.Mode == "custom" {
 			msg += helpStyle.Render(fmt.Sprintf(" (%s)", cfg.ActiveCustom))
 		}
-		msg += "\n\n" + helpStyle.Render("Usage: /agent <mode>\nModes: /auracle, /sdk, /gemini, /custom (Agentic Vibes)")
+		msg += "\n\n" + helpStyle.Render("Usage: /agent <mode>\nModes: /vibe, /auracle, /custom (Agentic Vibes)")
 		msg += "\n\n" + helpStyle.Render("Subcommands for /custom (Agentic Vibes):\n• /agent /custom /list\n• /agent /custom /use <name>\n• /agent /custom /add <name> <prompt>")
 		m.messages = append(m.messages, msg)
 		m.viewport.SetContent(m.renderMessages())
@@ -700,12 +687,8 @@ func (m *model) handleAgentCommand(parts []string) (tea.Model, tea.Cmd) {
 		m.messages = append(m.messages, errorStyle.Render(" AGENT ERROR ")+"\n"+err.Error())
 	} else {
 		icon := "🔮"
-		if mode == "sdk" {
-			icon = "🚀"
-		} else if mode == "custom" {
+		if mode == "custom" {
 			icon = "🌌"
-		} else if mode == "gemini" {
-			icon = "✨"
 		}
 		m.messages = append(m.messages, systemStyle.Render(" AGENT SWITCHED ")+"\n"+helpStyle.Render(fmt.Sprintf("%s Now using %s agentic runtime engine.", icon, strings.ToUpper(mode))))
 	}

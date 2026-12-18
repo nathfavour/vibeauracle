@@ -15,8 +15,7 @@ const FeatureList: FeatureItem[] = [
     emoji: '🤖',
     description: (
       <>
-        Switch between the artisan Vibe Agent and the powerhouse Copilot SDK 
-        native engine on the fly.
+        Switch between the Vibe, Auracle, and custom agent loops on the fly.
       </>
     ),
   },

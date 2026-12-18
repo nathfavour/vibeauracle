@@ -3,64 +3,186 @@ package brain
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+	"os"
 	"strings"
 
-	"github.com/nathfavour/vibeauracle/auth"
 	"github.com/nathfavour/vibeauracle/model"
 	"github.com/nathfavour/vibeauracle/prompt"
 	"github.com/nathfavour/vibeauracle/sys"
-	"github.com/nathfavour/vibeauracle/tooling"
 )
 
-// DiscoverModels fetches available models from all configured providers
+func (b *Brain) lookupSecret(vaultKey, envKey string) string {
+	if vaultKey != "" && b.vault != nil {
+		if v, err := b.vault.Get(vaultKey); err == nil {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	if envKey != "" {
+		return strings.TrimSpace(os.Getenv(envKey))
+	}
+	return ""
+}
+
+func (b *Brain) providerKey(provider string) string {
+	switch model.NormalizeProvider(provider) {
+	case model.ProviderOpenRouter:
+		return b.lookupSecret("openrouter_api_key", "OPENROUTER_API_KEY")
+	case model.ProviderBYOK:
+		if key := b.lookupSecret("byok_api_key", "BYOK_API_KEY"); key != "" {
+			return key
+		}
+		// Preserve keys stored by the old OpenAI integration as BYOK credentials.
+		return b.lookupSecret("openai_api_key", "OPENAI_API_KEY")
+	default:
+		return ""
+	}
+}
+
+func (b *Brain) endpointForProvider(provider string) string {
+	provider = model.NormalizeProvider(provider)
+	current := model.NormalizeProvider(b.config.Model.Provider)
+	if provider == current {
+		if ep := strings.TrimSpace(b.config.Model.Endpoint); ep != "" {
+			return ep
+		}
+	}
+	return model.DefaultEndpoint(provider)
+}
+
+// providerConfigFor builds a provider config map with endpoint and credentials.
+func (b *Brain) providerConfigFor(provider, modelName string) (string, map[string]string, error) {
+	normalized := model.NormalizeProvider(provider)
+	if normalized == "" {
+		return "", nil, fmt.Errorf("unsupported provider %q (supported: %s)", provider, strings.Join(model.SupportedProviders(), ", "))
+	}
+	if strings.TrimSpace(modelName) == "" && normalized == model.NormalizeProvider(b.config.Model.Provider) {
+		modelName = b.config.Model.Name
+	}
+	if strings.TrimSpace(modelName) == "" {
+		modelName = model.DefaultModel(normalized)
+	}
+	endpoint := b.endpointForProvider(normalized)
+	configMap := map[string]string{
+		"model":    modelName,
+		"endpoint": endpoint,
+		"base_url": endpoint,
+	}
+	if key := b.providerKey(normalized); key != "" {
+		configMap["api_key"] = key
+	}
+	return normalized, configMap, nil
+}
+
+// normalizeConfig migrates legacy providers and fills in safe defaults.
+func (b *Brain) normalizeConfig() bool {
+	changed := false
+	raw := strings.ToLower(strings.TrimSpace(b.config.Model.Provider))
+	normalized := model.NormalizeProvider(raw)
+	if normalized == "" {
+		if raw != "" {
+			b.config.Model.Provider = model.ProviderOllama
+			b.config.Model.Endpoint = model.DefaultEndpoint(model.ProviderOllama)
+			b.config.Model.Name = model.DefaultModel(model.ProviderOllama)
+			b.config.Model.UserConfigured = false
+			changed = true
+		} else {
+			normalized = model.ProviderOllama
+		}
+	} else if b.config.Model.Provider != normalized {
+		b.config.Model.Provider = normalized
+		changed = true
+	}
+
+	provider := model.NormalizeProvider(b.config.Model.Provider)
+	if strings.TrimSpace(b.config.Model.Endpoint) == "" {
+		b.config.Model.Endpoint = model.DefaultEndpoint(provider)
+		changed = true
+	} else if provider != model.ProviderOllama && strings.TrimRight(b.config.Model.Endpoint, "/") == model.DefaultOllamaEndpoint {
+		b.config.Model.Endpoint = model.DefaultEndpoint(provider)
+		changed = true
+	}
+	if strings.TrimSpace(b.config.Model.Name) == "" {
+		b.config.Model.Name = model.DefaultModel(provider)
+		changed = true
+	}
+	if b.config.Agent.Mode == "" || b.config.Agent.Mode == "sdk" || b.config.Agent.Mode == "gemini" {
+		b.config.Agent.Mode = "auracle"
+		changed = true
+	}
+	return changed
+}
+
+// ConfigureProvider stores credentials (when given), selects the provider and
+// endpoint, and reinitializes the active model.
+func (b *Brain) ConfigureProvider(provider, apiKey, endpoint, modelName string) error {
+	normalized := model.NormalizeProvider(provider)
+	if normalized == "" {
+		return fmt.Errorf("unsupported provider %q (supported: %s)", provider, strings.Join(model.SupportedProviders(), ", "))
+	}
+	if key := strings.TrimSpace(apiKey); key != "" {
+		switch normalized {
+		case model.ProviderOpenRouter:
+			if err := b.StoreSecret("openrouter_api_key", key); err != nil {
+				return err
+			}
+		case model.ProviderBYOK:
+			if err := b.StoreSecret("byok_api_key", key); err != nil {
+				return err
+			}
+		}
+	}
+	prevProvider := model.NormalizeProvider(b.config.Model.Provider)
+	b.config.Model.Provider = normalized
+	if strings.TrimSpace(modelName) != "" {
+		b.config.Model.Name = strings.TrimSpace(modelName)
+	} else if prevProvider != normalized || strings.TrimSpace(b.config.Model.Name) == "" {
+		b.config.Model.Name = model.DefaultModel(normalized)
+	}
+	if strings.TrimSpace(endpoint) != "" {
+		b.config.Model.Endpoint = strings.TrimSpace(endpoint)
+	} else if prevProvider != normalized || strings.TrimSpace(b.config.Model.Endpoint) == "" {
+		b.config.Model.Endpoint = model.DefaultEndpoint(normalized)
+	}
+	b.config.Model.UserConfigured = true
+	if err := b.cm.Save(b.config); err != nil {
+		return fmt.Errorf("saving config: %w", err)
+	}
+	b.initProvider()
+	return nil
+}
+
+// DiscoverModels fetches available models from all configured providers.
 func (b *Brain) DiscoverModels(ctx context.Context) ([]ModelDiscovery, error) {
 	var discoveries []ModelDiscovery
+	active := model.NormalizeProvider(b.config.Model.Provider)
 
-	// List of potential providers to check
-	providersToCheck := []string{"ollama", "openai", "github-models", "github-copilot", "copilot-sdk", "gemini-cli"}
-
-	for _, pName := range providersToCheck {
-		configMap := map[string]string{
-			"endpoint": b.config.Model.Endpoint,
-			"base_url": b.config.Model.Endpoint,
+	for _, pName := range model.SupportedProviders() {
+		key := b.providerKey(pName)
+		if pName != model.ProviderOllama && key == "" && pName != active {
+			continue
 		}
-
-		// Hydrate with credentials
-		if b.vault != nil {
-			switch pName {
-			case "github-models", "github-copilot":
-				if token, err := b.vault.Get("github_models_pat"); err == nil {
-					configMap["token"] = token
-				} else {
-					// Fallback to CLI token
-					if ghToken, _ := auth.GetGithubCLIToken(); ghToken != "" {
-						configMap["token"] = ghToken
-					} else {
-						continue // Still no token, skip
-					}
-				}
-			case "openai":
-				if key, err := b.vault.Get("openai_api_key"); err == nil {
-					configMap["api_key"] = key
-				} else {
-					continue // No key, skip
-				}
-			case "ollama":
-				// Usually no auth needed for local ollama
-			}
+		endpoint := b.endpointForProvider(pName)
+		configMap := map[string]string{
+			"endpoint": endpoint,
+			"base_url": endpoint,
+		}
+		if key != "" {
+			configMap["api_key"] = key
+		}
+		if strings.TrimSpace(b.config.Model.Name) != "" && pName == active {
+			configMap["model"] = b.config.Model.Name
 		}
 
 		p, err := model.GetProvider(pName, configMap)
 		if err != nil {
 			continue
 		}
-
 		models, err := p.ListModels(ctx)
 		if err != nil {
 			continue
 		}
-
 		for _, m := range models {
 			discoveries = append(discoveries, ModelDiscovery{
 				Name:     m,
@@ -73,74 +195,22 @@ func (b *Brain) DiscoverModels(ctx context.Context) ([]ModelDiscovery, error) {
 }
 
 func (b *Brain) initProvider() {
-	configMap := map[string]string{
-		"model": b.config.Model.Name,
-	}
-
-	// Only include endpoint/base_url if it's not the default Ollama one when using copilot-sdk,
-	// or if it's a non-SDK provider where we always need the endpoint (like Ollama/OpenAI).
-	isSDK := b.config.Model.Provider == "copilot-sdk"
-	isDefaultOllama := b.config.Model.Endpoint == "http://localhost:11434"
-
-	if !isSDK || !isDefaultOllama {
-		configMap["endpoint"] = b.config.Model.Endpoint
-		configMap["base_url"] = b.config.Model.Endpoint
-	}
-
-	// Include discovered skills
-	if len(b.skillDirectories) > 0 {
-		var paths []string
-		for _, s := range b.skillDirectories {
-			paths = append(paths, filepath.Dir(s.Path)) // The SDK wants the container directory
-		}
-		// Dedup container directories
-		uniquePaths := make(map[string]bool)
-		var finalPaths []string
-		for _, p := range paths {
-			if !uniquePaths[p] {
-				uniquePaths[p] = true
-				finalPaths = append(finalPaths, p)
-			}
-		}
-		configMap["skill_directories"] = strings.Join(finalPaths, ",")
-	}
-
-	// Fetch credentials from vault
-	if b.vault != nil {
-		if token, err := b.vault.Get("github_models_pat"); err == nil {
-			configMap["token"] = token
-		}
-		if key, err := b.vault.Get("openai_api_key"); err == nil && key != "" {
-			configMap["api_key"] = key
-			configMap["provider_type"] = "openai"
-		} else if key, err := b.vault.Get("anthropic_api_key"); err == nil && key != "" {
-			configMap["api_key"] = key
-			configMap["provider_type"] = "anthropic"
-		}
-	}
-
-	// Auto-login fallback: Use gh CLI token if still empty for GitHub-based providers
-	if configMap["token"] == "" && (b.config.Model.Provider == "github-models" || b.config.Model.Provider == "github-copilot") {
-		if token, _ := auth.GetGithubCLIToken(); token != "" {
-			configMap["token"] = token
-		}
-	}
-
-	// Initialize the provider
-	p, err := model.GetProvider(b.config.Model.Provider, configMap)
+	provider, configMap, err := b.providerConfigFor(b.config.Model.Provider, b.config.Model.Name)
 	if err != nil {
 		fmt.Printf("Error initializing provider %s: %v\n", b.config.Model.Provider, err)
-		// Fallback if copilot-sdk fails
-		if b.config.Model.Provider == "copilot-sdk" {
-			tooling.ReportStatus("⚠️", "copilot", fmt.Sprintf("SDK unavailable: %v, falling back", err))
-			b.config.Model.Provider = "github-copilot"
-			p, _ = model.GetProvider("github-copilot", configMap)
-		}
+		b.model = model.New(nil)
+		b.syncRuntimeWiring()
+		return
+	}
+	b.config.Model.Provider = provider
+
+	p, err := model.GetProvider(provider, configMap)
+	if err != nil {
+		fmt.Printf("Error initializing provider %s: %v\n", provider, err)
+		p = nil
 	}
 
 	b.model = model.New(p)
-	b.usingCopilotSDK = false
-	b.copilotProvider = nil
 
 	// Wire usage callback
 	b.model.SetUsageCallback(func(u model.Usage) {
@@ -159,13 +229,6 @@ func (b *Brain) initProvider() {
 			b.OnStreamDone(full)
 		}
 	})
-
-	// Check if we are using the Copilot SDK provider to enable SDK-specific features
-	if sdkP, ok := p.(*model.CopilotSDKProvider); ok {
-		b.copilotProvider = sdkP.GetSDKProvider()
-		b.usingCopilotSDK = true
-		b.registerToolsWithCopilot()
-	}
 
 	b.syncRuntimeWiring()
 }
@@ -191,15 +254,19 @@ func (b *Brain) syncRuntimeWiring() {
 
 // SetModel updates the active model and provider
 func (b *Brain) SetModel(provider, name string) error {
-	b.config.Model.Provider = provider
+	normalized := model.NormalizeProvider(provider)
+	if normalized == "" {
+		return fmt.Errorf("unsupported provider %q (supported: %s)", provider, strings.Join(model.SupportedProviders(), ", "))
+	}
+	if strings.TrimSpace(name) == "" {
+		name = model.DefaultModel(normalized)
+	}
+	if normalized != model.NormalizeProvider(b.config.Model.Provider) || strings.TrimSpace(b.config.Model.Endpoint) == "" {
+		b.config.Model.Endpoint = model.DefaultEndpoint(normalized)
+	}
+	b.config.Model.Provider = normalized
 	b.config.Model.Name = name
 	b.config.Model.UserConfigured = true
-
-	// If provider is ollama, we might need to handle endpoint too,
-	// but for now we keep the existing one or reset to default if changed.
-	if provider == "ollama" && b.config.Model.Endpoint == "" {
-		b.config.Model.Endpoint = "http://localhost:11434"
-	}
 
 	if err := b.cm.Save(b.config); err != nil {
 		return fmt.Errorf("saving config: %w", err)
@@ -221,6 +288,7 @@ func (b *Brain) Config() interface{} {
 // UpdateConfig updates the brain's configuration and persists it
 func (b *Brain) UpdateConfig(cfg *sys.Config) error {
 	b.config = cfg
+	b.normalizeConfig()
 	if err := b.cm.Save(b.config); err != nil {
 		return fmt.Errorf("saving config: %w", err)
 	}
@@ -233,14 +301,10 @@ func (b *Brain) autodetectBestModel() {
 	if b.config.Model.UserConfigured {
 		return
 	}
-
-	// Only autodetect if we are using the default "llama3" which might not exist,
-	// or if the model name is empty/none.
-	// If we've already promoted to github-copilot, skip autodetection unless it fails.
-	if b.config.Model.Provider == "github-copilot" {
+	if model.NormalizeProvider(b.config.Model.Provider) != model.ProviderOllama {
 		return
 	}
-	if b.config.Model.Name != "llama3" && b.config.Model.Name != "" && b.config.Model.Name != "none" {
+	if b.config.Model.Name != model.DefaultOllamaModel && b.config.Model.Name != "" && b.config.Model.Name != "none" {
 		return
 	}
 
@@ -250,30 +314,25 @@ func (b *Brain) autodetectBestModel() {
 		return
 	}
 
-	// 1. Try to find if LLAMA-3 or 3.2 is actually there (better matching than just 'llama3')
 	for _, d := range discoveries {
 		name := strings.ToLower(d.Name)
-		if strings.Contains(name, "llama") || strings.Contains(name, "gpt-4o") || strings.Contains(name, "phi-3") || strings.Contains(name, "gemini") {
-			b.SetModel(d.Provider, d.Name)
+		if strings.Contains(name, "llama") || strings.Contains(name, "qwen") ||
+			strings.Contains(name, "deepseek") || strings.Contains(name, "phi") {
+			_ = b.SetModel(d.Provider, d.Name)
 			return
 		}
 	}
 
-	// 2. Fallback to the first available model from any provider
-	if len(discoveries) > 0 {
-		b.SetModel(discoveries[0].Provider, discoveries[0].Name)
-	}
+	_ = b.SetModel(discoveries[0].Provider, discoveries[0].Name)
 }
 
 // PullModel requests a model download (currently only supported by Ollama)
 func (b *Brain) PullModel(ctx context.Context, name string) error {
-	// Re-initialize provider to ensure we have the latest endpoint
-	configMap := map[string]string{
-		"endpoint": b.config.Model.Endpoint,
-		"model":    name,
+	provider, configMap, err := b.providerConfigFor(model.ProviderOllama, name)
+	if err != nil {
+		return err
 	}
-
-	p, err := model.GetProvider("ollama", configMap)
+	p, err := model.GetProvider(provider, configMap)
 	if err != nil {
 		return err
 	}

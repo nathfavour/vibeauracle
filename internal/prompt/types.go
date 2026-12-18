@@ -11,12 +11,12 @@ import (
 type Intent string
 
 const (
-	IntentAuto Intent = "auto"
-	IntentAsk  Intent = "ask"  // Q&A / explanation
-	IntentCRUD Intent = "crud" // file/system changes, debugging, implementation
-	IntentPlan Intent = "plan" // project planning, architecture, breakdown
-	IntentChat Intent = "chat" // general conversation
-	IntentVibe Intent = "vibe" // external agentic vibes (e.g. auracrab)
+	IntentAuto    Intent = "auto"
+	IntentAsk     Intent = "ask"     // Q&A / explanation
+	IntentCRUD    Intent = "crud"    // file/system changes, debugging, implementation
+	IntentPlan    Intent = "plan"    // project planning, architecture, breakdown
+	IntentChat    Intent = "chat"    // general conversation
+	IntentVibe    Intent = "vibe"    // external agentic vibes (e.g. auracrab)
 	IntentAuracle Intent = "auracle" // autonomous project analysis and improvement loop
 )
 

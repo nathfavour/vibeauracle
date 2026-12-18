@@ -172,58 +172,27 @@ func initialModel(b *brain.Brain) *model {
 		m.messages = append(m.messages, banner)
 	}
 	if len(state.Messages) == 0 {
-		provider := b.Config().(*sys.Config).Model.Provider
+		cfg := b.Config().(*sys.Config)
+		provider := cfg.Model.Provider
 		switch provider {
-		case "copilot-sdk":
+		case "openrouter":
 			welcome := lipgloss.NewStyle().
 				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#7D56F4")). // VibeAuracle Purple
+				Background(lipgloss.Color("#6366F1")).
 				Padding(0, 1).
 				Bold(true).
-				Render(" 🚀 COPILOT SDK ACTIVE ")
-
-			user := b.GetIdentity()
-			identity := ""
-			if user != "" {
-				identity = subtleStyle.Render("Logged in as ") + aiStyle.Render(user)
-			}
-
-			m.messages = append(m.messages, welcome+" "+identity)
-			m.messages = append(m.messages, subtleStyle.Render("Powered by GitHub Copilot SDK. Tool-intimacy enabled."))
-		case "github-copilot", "github-models":
-			user := b.GetIdentity()
-			welcome := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#24292e")). // GitHub Dark Gray
-				Padding(0, 1).
-				Bold(true).
-				Render(" 🐙 GITHUB COPILOT ACTIVE ")
-
-			identity := ""
-			if user != "" {
-				identity = subtleStyle.Render("Logged in as ") + aiStyle.Render(user)
-			}
-
-			m.messages = append(m.messages, welcome+" "+identity)
-			m.messages = append(m.messages, subtleStyle.Render("Zero-config integration successful. I'm ready to assist."))
-		case "openai":
-			welcome := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#10a37f")). // OpenAI Green
-				Padding(0, 1).
-				Bold(true).
-				Render(" 🤖 OPENAI CONNECTED ")
+				Render(" 🛰 OPENROUTER CONNECTED ")
 			m.messages = append(m.messages, welcome)
-			m.messages = append(m.messages, subtleStyle.Render("Using OpenAI API. Model: "+b.Config().(*sys.Config).Model.Name))
-		case "anthropic":
+			m.messages = append(m.messages, subtleStyle.Render("Using OpenRouter. Model: "+cfg.Model.Name))
+		case "byok":
 			welcome := lipgloss.NewStyle().
 				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#CC785C")). // Anthropic Orange
+				Background(lipgloss.Color("#10a37f")).
 				Padding(0, 1).
 				Bold(true).
-				Render(" 🧠 ANTHROPIC CONNECTED ")
+				Render(" 🔑 BYOK CONNECTED ")
 			m.messages = append(m.messages, welcome)
-			m.messages = append(m.messages, subtleStyle.Render("Using Anthropic API. Model: "+b.Config().(*sys.Config).Model.Name))
+			m.messages = append(m.messages, subtleStyle.Render("Using OpenAI-compatible endpoint. Model: "+cfg.Model.Name))
 		case "ollama":
 			welcome := lipgloss.NewStyle().
 				Foreground(lipgloss.Color("#FAFAFA")).
@@ -232,7 +201,7 @@ func initialModel(b *brain.Brain) *model {
 				Bold(true).
 				Render(" 🦙 LOCAL OLLAMA ")
 			m.messages = append(m.messages, welcome)
-			m.messages = append(m.messages, subtleStyle.Render("Running locally. Model: "+b.Config().(*sys.Config).Model.Name))
+			m.messages = append(m.messages, subtleStyle.Render("Running locally. Model: "+cfg.Model.Name))
 		default:
 			m.messages = append(m.messages, "Type "+systemStyle.Render("/help")+" to see available commands.")
 		}

@@ -1,6 +1,7 @@
 module github.com/nathfavour/vibeauracle/cmd/vibeaura
 
 go 1.21
+
 toolchain go1.21.0
 
 require (
@@ -17,11 +18,11 @@ require (
 	github.com/nathfavour/vibeauracle/internal/audit v0.0.0-20260207133514-2858b43bf220
 	github.com/nathfavour/vibeauracle/internal/doctor v0.0.0-00010101000000-000000000000
 	github.com/nathfavour/vibeauracle/internal/watcher v0.0.0
+	github.com/nathfavour/vibeauracle/mcp v0.0.0
+	github.com/nathfavour/vibeauracle/pkg/ipc v0.0.0
 	github.com/nathfavour/vibeauracle/reactor v0.0.0-00010101000000-000000000000
 	github.com/nathfavour/vibeauracle/sys v0.0.0
 	github.com/nathfavour/vibeauracle/tooling v0.0.0-00010101000000-000000000000
-	github.com/nathfavour/vibeauracle/mcp v0.0.0
-	github.com/nathfavour/vibeauracle/pkg/ipc v0.0.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/image v0.23.0
 	golang.org/x/mod v0.32.0
@@ -139,20 +140,15 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.5 // indirect
 	github.com/charmbracelet/x/cellbuf v0.0.15 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
-	github.com/cli/go-gh/v2 v2.11.2 // indirect
-	github.com/cli/safeexec v1.0.0 // indirect
 	github.com/danieljoos/wincred v1.1.2 // indirect
-	github.com/dlclark/regexp2 v1.11.4 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/dvsekhvalnov/jose2go v1.7.0 // indirect
 	github.com/erikgeiser/coninput v0.0.0-20211004153227-1c3628e74d0f // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/github/copilot-sdk/go v0.0.0 // indirect
 	github.com/glebarez/go-sqlite v1.22.0 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
 	github.com/godbus/dbus v0.0.0-20190726142602-4481cbc300e2 // indirect
-	github.com/google/jsonschema-go v0.4.2 // indirect
 	github.com/gsterjov/go-libsecret v0.0.0-20161001094733-a6f4afe4910c // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.3.0 // indirect
@@ -165,14 +161,12 @@ require (
 	github.com/muesli/termenv v0.16.0 // indirect
 	github.com/nathfavour/vibeauracle/auth v0.0.0-00010101000000-000000000000 // indirect
 	github.com/nathfavour/vibeauracle/context v0.0.0-00010101000000-000000000000 // indirect
-	github.com/nathfavour/vibeauracle/copilot v0.0.0 // indirect
 	github.com/nathfavour/vibeauracle/internal/vibe v0.0.0 // indirect
 	github.com/nathfavour/vibeauracle/model v0.0.0
 	github.com/nathfavour/vibeauracle/prompt v0.0.0
 	github.com/nathfavour/vibeauracle/vault v0.0.0-00010101000000-000000000000 // indirect
 	github.com/ollama/ollama v0.13.5 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
-	github.com/pkoukk/tiktoken-go v0.1.6 // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
@@ -187,7 +181,6 @@ require (
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/tklauser/go-sysconf v0.3.15 // indirect
 	github.com/tklauser/numcpus v0.10.0 // indirect
-	github.com/tmc/langchaingo v0.1.12 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.4 // indirect
@@ -197,6 +190,7 @@ require (
 	golang.org/x/sys v0.39.0 // indirect
 	golang.org/x/term v0.38.0 // indirect
 	golang.org/x/text v0.33.0 // indirect
+	google.golang.org/genproto v0.0.0-20251029180050-ab9386a59fda // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	modernc.org/libc v1.37.6 // indirect
 	modernc.org/mathutil v1.6.0 // indirect
@@ -223,10 +217,6 @@ replace github.com/nathfavour/vibeauracle/model => ../../internal/model
 replace github.com/nathfavour/vibeauracle/context => ../../internal/context
 
 replace github.com/nathfavour/vibeauracle/prompt => ../../internal/prompt
-
-replace github.com/nathfavour/vibeauracle/copilot => ../../internal/copilot
-
-replace github.com/github/copilot-sdk/go => ../../internal/copilot-sdk-go
 
 replace github.com/nathfavour/vibeauracle/internal/vibe => ../../internal/vibe
 

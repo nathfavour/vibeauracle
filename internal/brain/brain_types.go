@@ -7,7 +7,6 @@ import (
 	"github.com/nathfavour/vibeauracle/auth"
 	"github.com/nathfavour/vibeauracle/connect"
 	vcontext "github.com/nathfavour/vibeauracle/context"
-	"github.com/nathfavour/vibeauracle/copilot"
 	"github.com/nathfavour/vibeauracle/internal/vibe"
 	"github.com/nathfavour/vibeauracle/internal/watcher"
 	"github.com/nathfavour/vibeauracle/mcp"
@@ -29,7 +28,7 @@ type Request struct {
 	ID       string
 	Content  string
 	Intent   Intent // Optional manual override
-	Provider string // Optional provider override (e.g. github-models, ollama)
+	Provider string // Optional provider override (ollama, openrouter, byok)
 	Model    string // Optional model override
 }
 
@@ -71,9 +70,6 @@ type Brain struct {
 	watcherOnce     sync.Once
 	mcpMgr          *mcp.Manager
 
-	// Copilot SDK integration
-	copilotProvider  *copilot.Provider
-	usingCopilotSDK  bool
 	skillDirectories []SkillInfo
 
 	// Loop Detection

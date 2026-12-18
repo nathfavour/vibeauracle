@@ -149,7 +149,6 @@ func (m *Memory) DiscoverProjectRules(rootPath string) string {
 	var rules []string
 	candidates := []string{
 		".cursorrules",
-		".github/copilot-instructions.md",
 		"VIBE.md",
 		"CONTRIBUTING.md",
 	}
@@ -304,10 +303,10 @@ func (m *Memory) ListSessionSummaries(prefix string) ([]SessionSummary, error) {
 		_ = json.Unmarshal([]byte(data), &state)
 
 		summaries = append(summaries, SessionSummary{
-			ID:          id,
-			WorkingDir:  state.WorkingDir,
+			ID:           id,
+			WorkingDir:   state.WorkingDir,
 			MessageCount: len(state.Messages),
-			UpdatedAt:   updatedAt,
+			UpdatedAt:    updatedAt,
 		})
 	}
 

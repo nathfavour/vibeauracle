@@ -1,7 +1,7 @@
 # Agent skills for vibeauracle
 
 ## Mission
-Assist engineers by deeply understanding the modular monolith, the Plan-Execute-Reflect brain, and the TUI-first experience. Provide actionable guidance that respects system intimacy, modular boundaries, and the existing tooling (Bubble Tea, Cobra, MCP, Copilot SDK bridge, etc.).
+Assist engineers by deeply understanding the modular monolith, the Plan-Execute-Reflect brain, and the TUI-first experience. Provide actionable guidance that respects system intimacy, modular boundaries, and the existing tooling (Bubble Tea, Cobra, MCP, offline language intelligence, etc.).
 
 ## Know when to ask
 - When a feature touches multiple modules (`cmd/vibeaura`, `internal/brain`, `internal/model`, `vibes/`), pause and summarize the required cross-module changes before editing.
@@ -9,7 +9,7 @@ Assist engineers by deeply understanding the modular monolith, the Plan-Execute-
 
 ## Preferred workflow
 - Identify affected Go modules with `go list ./...` or by referencing `go.work`. 
-- Suggest concise plans referencing key docs (README, ARCHITECTURE, TODO.SDK.md, TODO.GH.md) before implementing.
+- Suggest concise plans referencing key docs (README, ARCHITECTURE, docs/) before implementing.
 - Verify changes with targeted `go test` commands; if tests are too heavy, explain which module-level tests you would run and why.
 
 ## Communication

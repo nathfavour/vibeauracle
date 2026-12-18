@@ -115,7 +115,7 @@ type model struct {
 	historyIndex  int
 	tempPrompt    string // Stores current input when browsing history
 
-	// Streaming response (Copilot SDK)
+	// Streaming response
 	streamingContent strings.Builder
 	isStreaming      bool
 	wasStreaming     bool
@@ -197,7 +197,7 @@ var StatusStream = make(chan StatusEvent, 100)
 
 type statusMsg StatusEvent
 
-// streamDeltaMsg represents a streaming chunk from the Copilot SDK
+// streamDeltaMsg represents a streaming response chunk
 type streamDeltaMsg struct {
 	Delta string
 }
@@ -388,13 +388,13 @@ var allCommands = []string{
 }
 
 var subCommands = map[string][]string{
-	"/auth":    {"/ollama", "/github-models", "/github-copilot", "/copilot-sdk", "/openai", "/anthropic"},
+	"/auth":    {"/ollama", "/openrouter", "/byok"},
 	"/mcp":     {"/list", "/tools", "/add", "/logs", "/call"},
 	"/lang":    {"/detect", "/outline", "/index", "/check"},
 	"/sys":     {"/stats", "/env", "/update", "/logs"},
 	"/skill":   {"/list", "/info", "/load", "/disable"},
 	"/models":  {"/list", "/use", "/pull"},
-	"/agent":   {"/vibe", "/sdk", "/custom", "/gemini"},
+	"/agent":   {"/vibe", "/custom"},
 	"/session": {"/list", "/clear"},
 	"/connect": {"/list", "/new", "/join", "/close", "/clients"},
 	"/share":   {"/browser", "/tui", "/stop"},
