@@ -1,6 +1,7 @@
 package tooling
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -246,13 +247,14 @@ func (r *Registry) GetPromptDefinitions(subset []string) string {
 	var sb strings.Builder
 	for _, t := range targets {
 		m := t.Metadata()
-		fmt.Fprintf(&sb, "## Tool: %s (Category: %s, Complexity: %d/10)\n", m.Name, m.Category, m.Complexity)
-		fmt.Fprintf(&sb, "Description: %s\n", m.Description)
+		fmt.Fprintf(&sb, "## Tool: %s\n%s\n", m.Name, m.Description)
 		if len(m.Parameters) > 0 {
-			fmt.Fprintf(&sb, "Parameters (JSON Schema): %s\n", string(m.Parameters))
-		}
-		if len(m.Permissions) > 0 {
-			fmt.Fprintf(&sb, "Required Permissions: %v\n", m.Permissions)
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, m.Parameters); err == nil {
+				fmt.Fprintf(&sb, "Parameters: %s\n", compact.String())
+			} else {
+				fmt.Fprintf(&sb, "Parameters: %s\n", strings.TrimSpace(string(m.Parameters)))
+			}
 		}
 		sb.WriteString("---\n")
 	}

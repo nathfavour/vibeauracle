@@ -29,6 +29,8 @@ var (
 	kyTitle         string
 	kySessionID     string
 	kyRepo          string
+	kyGoalWorkspace string
+	kyGoalFilter    string
 )
 
 type kylrixState struct {
@@ -355,9 +357,10 @@ var kylrixIdeaCmd = &cobra.Command{
 }
 
 var kylrixGoalCmd = &cobra.Command{
-	Use:   "goal <title>",
-	Short: "Create a task/todo goal in the workspace",
-	Args:  cobra.ExactArgs(1),
+	Use:     "goal <title>",
+	Aliases: []string{"todo"},
+	Short:   "Create a task/todo goal in the workspace",
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return withKylrix(cmd.Context(), func(mgr *mcp.Manager) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -381,6 +384,78 @@ var kylrixGoalCmd = &cobra.Command{
 				payload["workspaceId"] = id
 			}
 			out, err := kyCall(ctx, mgr, "mcp__kylrix__create_goal", payload)
+			if err != nil {
+				return err
+			}
+			fmt.Println(out)
+			return nil
+		})
+	},
+}
+
+var kylrixGoalsCmd = &cobra.Command{
+	Use:   "goals",
+	Short: "List workspace goals/todos",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return withKylrix(cmd.Context(), func(mgr *mcp.Manager) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			st := loadKylrixState()
+			ws := kyGoalWorkspace
+			if ws == "" {
+				ws = st.WorkspaceID
+			}
+			if ws == "" {
+				var err error
+				ws, err = ensureKylrixWorkspace(ctx, mgr, &st)
+				if err != nil {
+					return err
+				}
+			}
+			payload := map[string]any{"workspaceId": ws, "limit": 100}
+			if kyGoalFilter != "" {
+				payload["status"] = kyGoalFilter
+			}
+			out, err := kyCall(ctx, mgr, "mcp__kylrix__list_goals", payload)
+			if err != nil {
+				return err
+			}
+			var goals []struct {
+				ID       string `json:"id"`
+				Title    string `json:"title"`
+				Status   string `json:"status"`
+				Priority string `json:"priority"`
+			}
+			if json.Unmarshal([]byte(out), &goals) == nil && len(goals) > 0 {
+				for _, g := range goals {
+					fmt.Printf("%-38s %-12s %-7s %s\n", g.ID, g.Status, g.Priority, g.Title)
+				}
+				return nil
+			}
+			fmt.Println(out)
+			return nil
+		})
+	},
+}
+
+var kylrixGoalStatusCmd = &cobra.Command{
+	Use:   "goal-status <id> <status>",
+	Short: "Update a goal status (todo|in_progress|done|blocked)",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		status := strings.ToLower(strings.TrimSpace(args[1]))
+		switch status {
+		case "todo", "in_progress", "done", "blocked":
+		default:
+			return fmt.Errorf("invalid status %q (want todo|in_progress|done|blocked)", args[1])
+		}
+		return withKylrix(cmd.Context(), func(mgr *mcp.Manager) error {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			out, err := kyCall(ctx, mgr, "mcp__kylrix__update_goal", map[string]any{
+				"id":     args[0],
+				"status": status,
+			})
 			if err != nil {
 				return err
 			}
@@ -487,12 +562,15 @@ func init() {
 	kylrixGoalCmd.Flags().StringVar(&kyWorkspaceID, "workspace", "", "Explicit workspace id")
 	kylrixGoalCmd.Flags().BoolVar(&kyPersonal, "personal", false, "Store as a personal goal instead of workspace-scoped")
 
+	kylrixGoalsCmd.Flags().StringVar(&kyGoalWorkspace, "workspace", "", "Explicit workspace id")
+	kylrixGoalsCmd.Flags().StringVar(&kyGoalFilter, "status", "", "Filter by status")
+
 	kylrixCheckpointCmd.Flags().StringVar(&kyNext, "next", "", "Single next step")
 	kylrixCheckpointCmd.Flags().StringVar(&kyKind, "kind", "progress", "progress|decision|handoff|milestone|blocker|note")
 	kylrixCheckpointCmd.Flags().StringVar(&kyTitle, "title", "", "Short headline")
 	kylrixCheckpointCmd.Flags().StringVar(&kySessionID, "session", "", "Explicit session id")
 	kylrixCheckpointCmd.Flags().StringVar(&kyRepo, "repo", "", "Repo slug override")
 
-	kylrixCmd.AddCommand(kylrixStatusCmd, kylrixWorkspaceCmd, kylrixIdeaCmd, kylrixGoalCmd, kylrixCheckpointCmd, kylrixResumeCmd)
+	kylrixCmd.AddCommand(kylrixStatusCmd, kylrixWorkspaceCmd, kylrixIdeaCmd, kylrixGoalCmd, kylrixGoalsCmd, kylrixGoalStatusCmd, kylrixCheckpointCmd, kylrixResumeCmd)
 	rootCmd.AddCommand(kylrixCmd)
 }

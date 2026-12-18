@@ -34,19 +34,23 @@ func (t *LangOutlineTool) Metadata() ToolMetadata {
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleArchitect, RoleResearcher},
 		Complexity:  3,
 		Permissions: []Permission{PermRead},
-		Parameters:  langParamSchema(langPathProp),
+		Parameters:  langParamSchema(langPathProp + `,"limit":{"type":"integer","description":"Max symbols to return (default 150)"}`),
 	}
 }
 
 func (t *LangOutlineTool) Execute(ctx context.Context, args json.RawMessage) (*ToolResult, error) {
 	var in struct {
-		Path string `json:"path"`
+		Path  string `json:"path"`
+		Limit int    `json:"limit"`
 	}
 	if len(args) > 0 {
 		_ = json.Unmarshal(args, &in)
 	}
 	if in.Path == "" {
 		in.Path = "."
+	}
+	if in.Limit <= 0 {
+		in.Limit = 150
 	}
 	var outlines []lang.FileOutline
 	if strings.HasSuffix(in.Path, ".go") || strings.HasSuffix(in.Path, ".ts") || strings.HasSuffix(in.Path, ".tsx") ||
@@ -65,13 +69,26 @@ func (t *LangOutlineTool) Execute(ctx context.Context, args json.RawMessage) (*T
 	}
 	var sb strings.Builder
 	total := 0
+	truncated := false
 	for _, o := range outlines {
-		sb.WriteString(fmt.Sprintf("# %s (%s", o.File, o.Lang))
-		if o.Package != "" {
-			sb.WriteString(", package " + o.Package)
+		if total >= in.Limit {
+			truncated = true
+			break
 		}
-		sb.WriteString(")\n")
+		headerWritten := false
 		for _, s := range o.Symbols {
+			if total >= in.Limit {
+				truncated = true
+				break
+			}
+			if !headerWritten {
+				sb.WriteString(fmt.Sprintf("# %s (%s", o.File, o.Lang))
+				if o.Package != "" {
+					sb.WriteString(", package " + o.Package)
+				}
+				sb.WriteString(")\n")
+				headerWritten = true
+			}
 			total++
 			sb.WriteString(fmt.Sprintf("%d %s %s", s.Line, s.Kind, s.Name))
 			if s.Receiver != "" {
@@ -88,6 +105,9 @@ func (t *LangOutlineTool) Execute(ctx context.Context, args json.RawMessage) (*T
 	}
 	if total == 0 {
 		sb.WriteString("No symbols found.")
+	}
+	if truncated {
+		sb.WriteString(fmt.Sprintf("... truncated at %d symbols; pass limit or narrow path", in.Limit))
 	}
 	return &ToolResult{Status: "success", Content: strings.TrimSpace(sb.String()), Data: outlines}, nil
 }
