@@ -67,12 +67,12 @@ func (b *Brain) executeToolCalls(ctx context.Context, input string, intent promp
 
 		// Attempt to parse tool call
 		var call struct {
-			Tool       string          `json:"tool"`
-			Args       json.RawMessage `json:"parameters"`
-			AltArgs    json.RawMessage `json:"args"`
-			AltParams  json.RawMessage `json:"arguments"`
-			Patch      json.RawMessage `json:"patch"`
-			Content    json.RawMessage `json:"content"`
+			Tool      string          `json:"tool"`
+			Args      json.RawMessage `json:"parameters"`
+			AltArgs   json.RawMessage `json:"args"`
+			AltParams json.RawMessage `json:"arguments"`
+			Patch     json.RawMessage `json:"patch"`
+			Content   json.RawMessage `json:"content"`
 		}
 		if err := json.Unmarshal([]byte(jsonStr), &call); err != nil {
 			continue // Not a valid tool call, skip
@@ -111,7 +111,9 @@ func (b *Brain) executeToolCalls(ctx context.Context, input string, intent promp
 		extra := ""
 		switch call.Tool {
 		case "shell_exec":
-			var args struct{ Command string `json:"command"` }
+			var args struct {
+				Command string `json:"command"`
+			}
 			if err := json.Unmarshal(call.Args, &args); err == nil {
 				extra = "cmd:" + args.Command
 			}
@@ -178,4 +180,3 @@ func (b *Brain) ExecuteTool(ctx context.Context, name string, args json.RawMessa
 	}
 	return t.Execute(ctx, args)
 }
-

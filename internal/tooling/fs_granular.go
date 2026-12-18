@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
-	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/nathfavour/vibeauracle/sys"
 )
@@ -51,35 +54,31 @@ func (t *ListDirTool) Execute(ctx context.Context, args json.RawMessage) (*ToolR
 		return &ToolResult{Status: "error", Error: err}, err
 	}
 
-	// Simplify logic: ListFiles already returns names.
-	// For "ultra-granular" we might want stats, but sys.FS interface is simple for now.
-	// We can enhance sys.FS later or use os.Stat here if path is local.
-
 	return &ToolResult{
 		Status:  "success",
-		Content: fmt.Sprintf("Found %d entries in %s", len(files), input.Path),
+		Content: strings.Join(files, "\n"),
 		Data:    files,
 	}, nil
 }
 
-// GrepTool searches for patterns inside files.
+// GrepTool searches for regex patterns inside files using a native walker.
 type GrepTool struct{}
 
 func (t *GrepTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "fs_grep",
-		Description: "Search for regex patterns in files within a directory.",
+		Description: "Search for regex patterns in files (pure Go, no external grep required).",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleResearcher, RoleEngineer},
-		Complexity:  5,
+		Complexity:  3,
 		Permissions: []Permission{PermRead},
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": {"type": "string", "description": "Directory to search"},
+				"path": {"type": "string", "description": "File or directory to search"},
 				"pattern": {"type": "string", "description": "Regex pattern"},
-				"recursive": {"type": "boolean", "description": "Search recursively"}
+				"recursive": {"type": "boolean", "description": "Search subdirectories"}
 			},
 			"required": ["path", "pattern"]
 		}`),
@@ -95,34 +94,79 @@ func (t *GrepTool) Execute(ctx context.Context, args json.RawMessage) (*ToolResu
 	if err := json.Unmarshal(args, &input); err != nil {
 		return nil, err
 	}
-
+	re, err := regexp.Compile(input.Pattern)
+	if err != nil {
+		return &ToolResult{Status: "error", Content: err.Error(), Error: err}, err
+	}
 	ReportStatus("🔍", "exec", fmt.Sprintf("Searching for '%s' in %s", input.Pattern, input.Path))
 
-	var cmdArgs []string
-	if input.Recursive {
-		cmdArgs = []string{"-r", input.Pattern, input.Path}
+	const maxMatches = 500
+	var matches []string
+	searchFile := func(path string) {
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) > 4<<20 {
+			return
+		}
+		if idx := strings.IndexByte(string(raw[:min(len(raw), 8192)]), 0); idx >= 0 {
+			return
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if re.MatchString(line) {
+				if len(line) > 400 {
+					line = line[:400] + "..."
+				}
+				matches = append(matches, fmt.Sprintf("%s:%d:%s", path, i+1, line))
+				if len(matches) >= maxMatches {
+					return
+				}
+			}
+		}
+	}
+
+	info, err := os.Stat(input.Path)
+	if err != nil {
+		return &ToolResult{Status: "error", Content: err.Error(), Error: err}, err
+	}
+	if !info.IsDir() {
+		searchFile(input.Path)
+	} else if !input.Recursive {
+		entries, _ := os.ReadDir(input.Path)
+		for _, e := range entries {
+			if len(matches) >= maxMatches || ctx.Err() != nil {
+				break
+			}
+			if !e.IsDir() {
+				searchFile(filepath.Join(input.Path, e.Name()))
+			}
+		}
 	} else {
-		cmdArgs = []string{input.Pattern, input.Path}
+		_ = filepath.WalkDir(input.Path, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return nil
+			}
+			if ctx.Err() != nil || len(matches) >= maxMatches {
+				return filepath.SkipAll
+			}
+			if d.IsDir() {
+				switch d.Name() {
+				case ".git", "node_modules", "vendor", "target", "dist", "build", ".venv", "__pycache__":
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			searchFile(path)
+			return nil
+		})
 	}
 
-	// Use grep if available
-	cmd := exec.CommandContext(ctx, "grep", append([]string{"-n", "--color=never"}, cmdArgs...)...)
-	out, err := cmd.CombinedOutput()
-	
-	// grep returns exit code 1 if no matches found
-	if err != nil && cmd.ProcessState.ExitCode() != 1 {
-		return &ToolResult{Status: "error", Content: string(out), Error: err}, nil
+	content := "No matches found."
+	if len(matches) > 0 {
+		content = strings.Join(matches, "\n")
+		if len(matches) >= maxMatches {
+			content += fmt.Sprintf("\n... (truncated at %d matches)", maxMatches)
+		}
 	}
-
-	content := string(out)
-	if content == "" {
-		content = "No matches found."
-	}
-
-	return &ToolResult{
-		Status:  "success",
-		Content: content,
-	}, nil
+	return &ToolResult{Status: "success", Content: content, Data: matches}, nil
 }
 
 // FileStatsTool provides detailed inode information.

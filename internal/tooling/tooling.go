@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-
-	"github.com/nathfavour/vibeauracle/sys"
 )
 
 // Tool represents a programmable interface that can be exposed to a model.
@@ -167,10 +165,11 @@ func (r *Registry) Get(name string) (Tool, bool) {
 func (r *Registry) List() []Tool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	var list []Tool
+	list := make([]Tool, 0, len(r.tools))
 	for _, t := range r.tools {
 		list = append(list, t)
 	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Metadata().Name < list[j].Metadata().Name })
 	return list
 }
 
@@ -189,32 +188,6 @@ func ToMCP(t Tool) MCPTool {
 		Description: m.Description,
 		InputSchema: m.Parameters,
 	}
-}
-
-// DefaultRegistry creates a registry populated with core system tools.
-func DefaultRegistry(f sys.FS, m *sys.Monitor, guard *SecurityGuard) *Registry {
-	r := NewRegistry()
-
-	tools := []Tool{
-		NewReadFileTool(f),
-		NewWriteFileTool(f),
-		NewPatchTool(f),
-		NewListFilesTool(f),
-		NewTraversalTool(f),
-		&ShellExecTool{},
-		NewSystemInfoTool(m),
-		&FetchURLTool{},
-	}
-
-	for _, t := range tools {
-		if guard != nil {
-			r.Register(WrapWithSecurity(t, guard))
-		} else {
-			r.Register(t)
-		}
-	}
-
-	return r
 }
 
 // GetPromptDefinitions returns a human-readable or machine-parsable definition

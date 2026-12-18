@@ -281,7 +281,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case focusInput:
 			m.textarea, tiCmd = m.textarea.Update(msg)
 			m.updateFocusScores()
-			
+
 			// Adaptive Height: Adjust textarea height based on content
 			lines := strings.Count(m.textarea.Value(), "\n") + 1
 			newHeight := lines
@@ -526,8 +526,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.thinkingLog = nil
 
 		if m.isAuracleMode {
-			// Sophisticated completion check: only stop if manually toggled or 
-			// the model explicitly indicates it has reached a true perfection state 
+			// Sophisticated completion check: only stop if manually toggled or
+			// the model explicitly indicates it has reached a true perfection state
 			// (which the system prompt now defines as a 5-turn counter)
 			if strings.Contains(msg.Content, "\"is_project_perfect\": true") && strings.Contains(msg.Content, "\"no_more_work_counter\": 5") {
 				m.isAuracleMode = false

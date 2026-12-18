@@ -20,6 +20,7 @@ func ReportStatus(icon, step, msg string, extra ...string) {
 		StatusReporter(icon, step, msg, extra...)
 	}
 }
+
 // ReadFileTool reads the content of a file.
 type ReadFileTool struct {
 	fs sys.FS
@@ -324,7 +325,7 @@ func (t *ListFilesTool) Execute(ctx context.Context, args json.RawMessage) (*Too
 	}
 	return &ToolResult{
 		Status:  "success",
-		Content: fmt.Sprintf("Found %d files", len(files)),
+		Content: strings.Join(files, "\n"),
 		Data:    files,
 	}, nil
 }

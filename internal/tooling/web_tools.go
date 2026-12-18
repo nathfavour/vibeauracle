@@ -57,7 +57,7 @@ func (t *WebSearchTool) Execute(ctx context.Context, args json.RawMessage) (*Too
 	// In a real production tool, we would use a dedicated search API with a key from the vault.
 	// For now, we'll provide a helpful error message if no CLI tools are found.
 	return &ToolResult{
-		Status: "error",
+		Status:  "error",
 		Content: "Web search requires 'ddgr' CLI to be installed for local search. Alternatively, configure a Search API key in vibes.",
 	}, nil
 }

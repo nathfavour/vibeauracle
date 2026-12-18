@@ -7,10 +7,11 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/nathfavour/vibeauracle/internal/audit"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/nathfavour/vibeauracle/internal/audit"
 	"github.com/nathfavour/vibeauracle/sys"
 )
+
 // execGitCommand runs a git command and returns stdout.
 func execGitCommand(args ...string) (string, error) {
 	cmd := exec.Command("git", args...)

@@ -363,7 +363,7 @@ func CheckForUpdate(cfg *sys.Config, manual bool) (bool, *releaseInfo) {
 				if semver.Compare(vRemote, vLocal) > 0 {
 					return true, latest
 				}
-				// If remote version is same or older, but SHA is different, 
+				// If remote version is same or older, but SHA is different,
 				// it might be a re-release or dev mismatch.
 				// In silent mode, we only update if it's a newer version.
 				if !manual && semver.Compare(vRemote, vLocal) <= 0 {

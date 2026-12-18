@@ -64,22 +64,6 @@ func (p *SystemProvider) Provide(ctx context.Context) ([]Tool, error) {
 	return secured, nil
 }
 
-// VibeProvider provides community-contributed tools.
-type VibeProvider struct{}
-
-func NewVibeProvider() *VibeProvider {
-	return &VibeProvider{}
-}
-
-func (p *VibeProvider) Name() string { return "vibes" }
-
-func (p *VibeProvider) Provide(ctx context.Context) ([]Tool, error) {
-	// In a real implementation, this would scan the vibes/ directory,
-	// load shared objects, or communicate with vibe processes.
-	// For now, we'll return a placeholder or adapt the existing hello-world.
-	return []Tool{}, nil
-}
-
 // Global Registry Setup
 func Setup(f sys.FS, m *sys.Monitor, guard *SecurityGuard) *Registry {
 	r := NewRegistry()
@@ -89,7 +73,6 @@ func Setup(f sys.FS, m *sys.Monitor, guard *SecurityGuard) *Registry {
 
 	// Register Providers
 	r.RegisterProvider(NewSystemProvider(f, m, guard, lspMgr))
-	r.RegisterProvider(NewVibeProvider())
 
 	// Explicitly Register the Wand (Discovery Tool) which needs the registry itself
 	wand := NewToolDiscoveryTool(r)

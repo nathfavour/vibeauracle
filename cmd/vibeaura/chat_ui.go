@@ -280,7 +280,7 @@ func (m *model) View() string {
 			MarginLeft(1).
 			Render(" MANAGED ")
 	}
-	
+
 	// Create a nice glow effect for the header on wider terminals
 	if m.width > 80 {
 		header = lipgloss.JoinHorizontal(lipgloss.Center,
@@ -390,7 +390,7 @@ func (m *model) View() string {
 		}
 		statusBar = "\n" + subtleStyle.Render(usageInfo) + "\n"
 	}
-	
+
 	// 4. Input Box (Adaptive Border)
 	inputView := m.textarea.View()
 	inputStyle := inactiveBorder

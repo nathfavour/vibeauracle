@@ -15,9 +15,9 @@ type MockTool struct {
 
 func (m *MockTool) Metadata() ToolMetadata {
 	return ToolMetadata{
-		Name: m.Name,
+		Name:        m.Name,
 		Description: "A mock tool",
-		Parameters: json.RawMessage(`{"type": "object"}`),
+		Parameters:  json.RawMessage(`{"type": "object"}`),
 	}
 }
 

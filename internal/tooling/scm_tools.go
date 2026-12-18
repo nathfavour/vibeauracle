@@ -428,8 +428,8 @@ func (t *SCMMergeCheckTool) Execute(ctx context.Context, args json.RawMessage) (
 		Status:  status,
 		Content: content,
 		Meta: map[string]interface{}{
-			"head":        input.Head,
-			"base":        input.Base,
+			"head":      input.Head,
+			"base":      input.Base,
 			"mergeable": status == "success",
 		},
 	}, nil

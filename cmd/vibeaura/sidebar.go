@@ -113,7 +113,7 @@ func (s *SidebarManager) View(width, height int, m *model) string {
 // VitalsAura shows system stats.
 type VitalsAura struct{}
 
-func (v *VitalsAura) Name() string { return "vitals" }
+func (v *VitalsAura) Name() string               { return "vitals" }
 func (v *VitalsAura) Update(msg tea.Msg) tea.Cmd { return nil }
 func (v *VitalsAura) Relevance(m *model) float64 { return 0.2 }
 func (v *VitalsAura) View(w, h int, m *model) string {
@@ -127,7 +127,7 @@ func (v *VitalsAura) View(w, h int, m *model) string {
 // TodoAura parses TODO files.
 type TodoAura struct{}
 
-func (t *TodoAura) Name() string { return "todos" }
+func (t *TodoAura) Name() string               { return "todos" }
 func (t *TodoAura) Update(msg tea.Msg) tea.Cmd { return nil }
 func (t *TodoAura) Relevance(m *model) float64 {
 	if len(m.focusScores) == 0 {
@@ -183,7 +183,7 @@ func (t *TodoAura) View(w, h int, m *model) string {
 // ExplorerAura is the smart file list.
 type ExplorerAura struct{}
 
-func (e *ExplorerAura) Name() string { return "explorer" }
+func (e *ExplorerAura) Name() string               { return "explorer" }
 func (e *ExplorerAura) Update(msg tea.Msg) tea.Cmd { return nil }
 func (e *ExplorerAura) Relevance(m *model) float64 {
 	if m.focus == focusTree {
@@ -208,7 +208,9 @@ func (e *ExplorerAura) View(w, h int, m *model) string {
 				sb.WriteString(subtleStyle.Render("..."))
 				break
 			}
-			if strings.TrimSpace(line) == "" { continue }
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
 			sb.WriteString("  " + line + "\n")
 		}
 		return lipgloss.NewStyle().Width(w).Height(h).Border(lipgloss.NormalBorder(), false, false, false, true).BorderForeground(lipgloss.Color("#04D9FF")).PaddingLeft(1).Render(sb.String())
@@ -241,7 +243,7 @@ type FileFocusAura struct {
 	content  string
 }
 
-func (f *FileFocusAura) Name() string { return "focus" }
+func (f *FileFocusAura) Name() string               { return "focus" }
 func (f *FileFocusAura) Update(msg tea.Msg) tea.Cmd { return nil }
 func (f *FileFocusAura) Relevance(m *model) float64 {
 	max := 0.0
@@ -300,7 +302,7 @@ func (f *FileFocusAura) View(w, h int, m *model) string {
 	startLine := 0
 	highlightStart := -1
 	highlightEnd := -1
-	
+
 	// Handle range parsing like "10-20" or "45"
 	if fileRange != "" {
 		if strings.Contains(fileRange, "-") {
@@ -314,18 +316,22 @@ func (f *FileFocusAura) View(w, h int, m *model) string {
 			startLine = highlightStart - (h / 2) // Center the line
 		}
 	}
-	
-	if startLine < 0 { startLine = 0 }
-	if startLine >= len(lines) { startLine = len(lines) - 1 }
+
+	if startLine < 0 {
+		startLine = 0
+	}
+	if startLine >= len(lines) {
+		startLine = len(lines) - 1
+	}
 
 	var sb strings.Builder
 	sb.WriteString(title + "\n")
 	for i := startLine; i < len(lines) && i < startLine+(h-2); i++ {
 		isHighlighted := (i+1 >= highlightStart && i+1 <= highlightEnd)
-		
+
 		lineNumStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#444444"))
 		contentStyle := lipgloss.NewStyle()
-		
+
 		if isHighlighted {
 			lineNumStyle = lineNumStyle.Foreground(lipgloss.Color("#FF00D7")).Bold(true)
 			contentStyle = contentStyle.Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#5F00FF"))
@@ -341,4 +347,3 @@ func (f *FileFocusAura) View(w, h int, m *model) string {
 
 	return lipgloss.NewStyle().Width(w).Height(h).Border(lipgloss.NormalBorder(), false, false, false, true).BorderForeground(lipgloss.Color("#FF00D7")).PaddingLeft(1).Render(sb.String())
 }
-
