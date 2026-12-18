@@ -31,6 +31,7 @@ var (
 	kyRepo          string
 	kyGoalWorkspace string
 	kyGoalFilter    string
+	kyNoMirror      bool
 )
 
 type kylrixState struct {
@@ -509,6 +510,34 @@ var kylrixCheckpointCmd = &cobra.Command{
 				return err
 			}
 			fmt.Println(out)
+
+			// Deployed Kylrix may not scope agent sessions to workspaces yet, so
+			// mirror the checkpoint as a workspace idea for workspace visibility.
+			if !kyNoMirror && ws != "" {
+				headline := kyTitle
+				if headline == "" {
+					headline = args[0]
+					if len(headline) > 72 {
+						headline = headline[:72] + "..."
+					}
+				}
+				body := fmt.Sprintf("%s\n\nSession: %s\nKind: %s", args[0], sid, kyKind)
+				if kyNext != "" {
+					body += "\nNext: " + kyNext
+				}
+				if commit != "" {
+					body += fmt.Sprintf("\nCommit: %s (%s)", commit, branch)
+				}
+				mirror := map[string]any{
+					"title":       "Checkpoint: " + headline,
+					"content":     body,
+					"tags":        []string{"checkpoint", "harness", "vibeauracle"},
+					"workspaceId": ws,
+				}
+				if _, mirrorErr := kyCall(ctx, mgr, "mcp__kylrix__create_idea", mirror); mirrorErr != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not mirror checkpoint to workspace: %v\n", mirrorErr)
+				}
+			}
 			return nil
 		})
 	},
@@ -570,6 +599,7 @@ func init() {
 	kylrixCheckpointCmd.Flags().StringVar(&kyTitle, "title", "", "Short headline")
 	kylrixCheckpointCmd.Flags().StringVar(&kySessionID, "session", "", "Explicit session id")
 	kylrixCheckpointCmd.Flags().StringVar(&kyRepo, "repo", "", "Repo slug override")
+	kylrixCheckpointCmd.Flags().BoolVar(&kyNoMirror, "no-mirror", false, "Do not mirror the checkpoint as a workspace idea")
 
 	kylrixCmd.AddCommand(kylrixStatusCmd, kylrixWorkspaceCmd, kylrixIdeaCmd, kylrixGoalCmd, kylrixGoalsCmd, kylrixGoalStatusCmd, kylrixCheckpointCmd, kylrixResumeCmd)
 	rootCmd.AddCommand(kylrixCmd)
