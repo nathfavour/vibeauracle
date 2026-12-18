@@ -30,10 +30,17 @@ type Config struct {
 	} `mapstructure:"model"`
 
 	Agent struct {
-		Mode           string        `mapstructure:"mode"` // auracle|sdk|custom
-		ActiveCustom   string        `mapstructure:"active_custom"`
-		CustomAgents   []CustomAgent `mapstructure:"custom_agents"`
-		UserConfigured bool          `mapstructure:"user_configured"`
+		Mode                 string        `mapstructure:"mode"` // auracle|vibe|custom
+		ActiveCustom         string        `mapstructure:"active_custom"`
+		CustomAgents         []CustomAgent `mapstructure:"custom_agents"`
+		UserConfigured       bool          `mapstructure:"user_configured"`
+		MaxTurns             int           `mapstructure:"max_turns"`              // 0 = unlimited
+		ContextBudget        int           `mapstructure:"context_budget"`         // approximate prompt chars
+		MaxObservationChars  int           `mapstructure:"max_observation_chars"`  // per tool result
+		MaxConsecutiveErrors int           `mapstructure:"max_consecutive_errors"` // failed turns before halting
+		MaxRepeats           int           `mapstructure:"max_repeats"`            // repeated identical call+result threshold
+		ToolTimeoutSeconds   int           `mapstructure:"tool_timeout_seconds"`   // per tool call timeout
+		MaxTotalTokens       int           `mapstructure:"max_total_tokens"`       // 0 = unlimited
 	} `mapstructure:"agent"`
 
 	Prompt struct {
@@ -99,6 +106,13 @@ func NewConfigManager() (*ConfigManager, error) {
 	v.SetDefault("model.endpoint", "http://localhost:11434")
 	v.SetDefault("model.name", "llama3")
 	v.SetDefault("agent.mode", "auracle")
+	v.SetDefault("agent.max_turns", 0)
+	v.SetDefault("agent.context_budget", 24000)
+	v.SetDefault("agent.max_observation_chars", 12000)
+	v.SetDefault("agent.max_consecutive_errors", 8)
+	v.SetDefault("agent.max_repeats", 3)
+	v.SetDefault("agent.tool_timeout_seconds", 120)
+	v.SetDefault("agent.max_total_tokens", 0)
 	v.SetDefault("ui.theme", "dark")
 	v.SetDefault("ui.show_reasoning", false)
 
@@ -177,6 +191,13 @@ func (cm *ConfigManager) Save(cfg *Config) error {
 	cm.v.Set("agent.active_custom", cfg.Agent.ActiveCustom)
 	cm.v.Set("agent.custom_agents", cfg.Agent.CustomAgents)
 	cm.v.Set("agent.user_configured", cfg.Agent.UserConfigured)
+	cm.v.Set("agent.max_turns", cfg.Agent.MaxTurns)
+	cm.v.Set("agent.context_budget", cfg.Agent.ContextBudget)
+	cm.v.Set("agent.max_observation_chars", cfg.Agent.MaxObservationChars)
+	cm.v.Set("agent.max_consecutive_errors", cfg.Agent.MaxConsecutiveErrors)
+	cm.v.Set("agent.max_repeats", cfg.Agent.MaxRepeats)
+	cm.v.Set("agent.tool_timeout_seconds", cfg.Agent.ToolTimeoutSeconds)
+	cm.v.Set("agent.max_total_tokens", cfg.Agent.MaxTotalTokens)
 	cm.v.Set("prompt.enabled", cfg.Prompt.Enabled)
 	cm.v.Set("prompt.mode", cfg.Prompt.Mode)
 	cm.v.Set("prompt.project_instructions", cfg.Prompt.ProjectInstructions)

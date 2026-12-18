@@ -25,7 +25,14 @@ Keys:
   update.verbose          Show detailed output during updates (default: false)
   model.provider          AI provider (ollama, openrouter, byok)
   model.name              AI model name
-  model.endpoint          AI provider endpoint`,
+  model.endpoint          AI provider endpoint
+  agent.max_turns         Max agent turns (0 = unlimited)
+  agent.context_budget    Agent prompt context budget in chars
+  agent.max_observation_chars  Max chars per tool result
+  agent.max_consecutive_errors Failed turns before halting
+  agent.max_repeats       Repeated identical tool calls before halting
+  agent.tool_timeout_seconds   Per-tool timeout in seconds
+  agent.max_total_tokens  Total token budget (0 = unlimited)`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cm, err := sys.NewConfigManager()
 		if err != nil {
@@ -45,6 +52,13 @@ Keys:
 			printKeyValue("model.provider         ", cfg.Model.Provider)
 			printKeyValueHighlight("model.name             ", cfg.Model.Name)
 			printKeyValue("model.endpoint         ", cfg.Model.Endpoint)
+			printKeyValue("agent.max_turns        ", fmt.Sprintf("%d", cfg.Agent.MaxTurns))
+			printKeyValue("agent.context_budget   ", fmt.Sprintf("%d", cfg.Agent.ContextBudget))
+			printKeyValue("agent.max_observation_chars", fmt.Sprintf("%d", cfg.Agent.MaxObservationChars))
+			printKeyValue("agent.max_consecutive_errors", fmt.Sprintf("%d", cfg.Agent.MaxConsecutiveErrors))
+			printKeyValue("agent.max_repeats      ", fmt.Sprintf("%d", cfg.Agent.MaxRepeats))
+			printKeyValue("agent.tool_timeout_seconds", fmt.Sprintf("%d", cfg.Agent.ToolTimeoutSeconds))
+			printKeyValue("agent.max_total_tokens ", fmt.Sprintf("%d", cfg.Agent.MaxTotalTokens))
 			printKeyValue("ui.theme               ", cfg.UI.Theme)
 			printNewline()
 			return nil
@@ -67,6 +81,20 @@ Keys:
 				fmt.Println(cfg.Model.Name)
 			case "model.endpoint":
 				fmt.Println(cfg.Model.Endpoint)
+			case "agent.max_turns":
+				fmt.Println(cfg.Agent.MaxTurns)
+			case "agent.context_budget":
+				fmt.Println(cfg.Agent.ContextBudget)
+			case "agent.max_observation_chars":
+				fmt.Println(cfg.Agent.MaxObservationChars)
+			case "agent.max_consecutive_errors":
+				fmt.Println(cfg.Agent.MaxConsecutiveErrors)
+			case "agent.max_repeats":
+				fmt.Println(cfg.Agent.MaxRepeats)
+			case "agent.tool_timeout_seconds":
+				fmt.Println(cfg.Agent.ToolTimeoutSeconds)
+			case "agent.max_total_tokens":
+				fmt.Println(cfg.Agent.MaxTotalTokens)
 			case "ui.theme":
 				fmt.Println(cfg.UI.Theme)
 			default:
@@ -121,6 +149,48 @@ Keys:
 		case "model.endpoint":
 			cfg.Model.Endpoint = value
 			cfg.Model.UserConfigured = true
+		case "agent.max_turns":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.MaxTurns = n
+		case "agent.context_budget":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.ContextBudget = n
+		case "agent.max_observation_chars":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.MaxObservationChars = n
+		case "agent.max_consecutive_errors":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.MaxConsecutiveErrors = n
+		case "agent.max_repeats":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.MaxRepeats = n
+		case "agent.tool_timeout_seconds":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.ToolTimeoutSeconds = n
+		case "agent.max_total_tokens":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Agent.MaxTotalTokens = n
 		case "ui.theme":
 			cfg.UI.Theme = value
 		default:
@@ -138,4 +208,12 @@ Keys:
 
 func init() {
 	rootCmd.AddCommand(configCmd)
+}
+
+func parseNonNegativeInt(key, value string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid non-negative integer for %s: %s", key, value)
+	}
+	return n, nil
 }
