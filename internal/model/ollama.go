@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 
 	"github.com/ollama/ollama/api"
 )
 
 func init() {
-	Register("ollama", func(config map[string]string) (Provider, error) {
-		return NewOllamaProvider(config["endpoint"], config["model"])
+	Register(ProviderOllama, func(config map[string]string) (Provider, error) {
+		return NewOllamaProvider(compatEndpoint(config), config["model"])
 	})
 }
 
@@ -24,7 +26,7 @@ type OllamaProvider struct {
 	onDone  func(string)
 }
 
-func (p *OllamaProvider) Name() string { return "ollama" }
+func (p *OllamaProvider) Name() string { return ProviderOllama }
 
 func (p *OllamaProvider) SetUsageCallback(cb func(Usage)) {
 	p.usageCB = cb
@@ -59,14 +61,25 @@ func (p *OllamaProvider) PullModel(ctx context.Context, name string, progress fu
 // host is the Ollama server URL (e.g., "http://localhost:11434")
 // modelName is the model to use (e.g., "llama3")
 func NewOllamaProvider(host string, modelName string) (*OllamaProvider, error) {
-	client, err := api.ClientFromEnvironment()
-	if err != nil {
-		// Fallback to manual client creation if env vars are not set
-		client = api.NewClient(&url.URL{Scheme: "http", Host: host}, http.DefaultClient)
+	host = strings.TrimSpace(host)
+	if host == "" {
+		host = strings.TrimSpace(os.Getenv("OLLAMA_HOST"))
 	}
-
+	if host == "" {
+		host = DefaultOllamaEndpoint
+	}
+	if !strings.Contains(host, "://") {
+		host = "http://" + host
+	}
+	u, err := url.Parse(host)
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("invalid ollama endpoint %q", host)
+	}
+	if strings.TrimSpace(modelName) == "" {
+		modelName = DefaultOllamaModel
+	}
 	return &OllamaProvider{
-		client: client,
+		client: api.NewClient(u, http.DefaultClient),
 		model:  modelName,
 	}, nil
 }
