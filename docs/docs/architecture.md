@@ -50,7 +50,7 @@ The `vibe-brain` module does not just "chat." It implements a recursive agentic 
 2. **Contextualize**: It pulls project-specific architectural info and recent relevant chat history from `vibe-context`.
 3. **Plan**: The agent selects a strategy (Ask, Plan, CRUD) and builds the augmented prompt.
 4. **Execute**: The agent runs the model and optionally executes tool calls via `vibe-mcp` or `vibe-sys`.
-5. **Reflect**: The agent observes tool outputs (stdout/stderr) and repeats the loop if necessary (up to 10 turns).
+5. **Reflect**: The agent observes tool outputs (stdout/stderr) and feeds a compacted transcript back into the next turn. The loop runs until the task is complete (unlimited turns by default), bounded by configurable context, error, repeat, timeout, and token rails in `agent.*` settings.
 
 ## Communication Layers
 
