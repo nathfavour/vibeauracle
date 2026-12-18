@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cenkalti/backoff/v4"
 	"github.com/nathfavour/vibeauracle/auth"
 	"github.com/nathfavour/vibeauracle/connect"
 	vcontext "github.com/nathfavour/vibeauracle/context"
@@ -262,7 +261,21 @@ func (b *Brain) Process(ctx context.Context, reqObj interface{}) (interface{}, e
 		tooling.ReportStatus("👁️", "perceive", fmt.Sprintf("CWD: %s", snapshot.WorkingDir))
 	}
 
-	toolDefs := b.tools.GetPromptDefinitions(nil)
+	var activeAgent *sys.CustomAgent
+	if b.config.Agent.Mode == "custom" {
+		for i := range b.config.Agent.CustomAgents {
+			if b.config.Agent.CustomAgents[i].Name == b.config.Agent.ActiveCustom {
+				activeAgent = &b.config.Agent.CustomAgents[i]
+				break
+			}
+		}
+	}
+
+	var customTools []string
+	if activeAgent != nil && len(activeAgent.Tools) > 0 {
+		customTools = activeAgent.Tools
+	}
+	toolDefs := b.agentToolDefinitions(customTools)
 	if !silent {
 		tooling.ReportStatus("🔧", "tools", fmt.Sprintf("Loaded %d tools", len(b.tools.List())))
 	}
@@ -332,11 +345,13 @@ RECENT CONVERSATION HISTORY:
 %s
 
 System CWD: %s
-Available Tools (JSON-RPC 2.0 Style):
+Available Tools (name(params): description; * = required):
+%s
+
 %s
 
 User Request (Thread ID: %s):
-%s`, contextStr, recentHistory, snapshot.WorkingDir, toolDefs, req.ID, req.Content)
+%s`, contextStr, recentHistory, snapshot.WorkingDir, toolDefs, prompt.ToolProtocolInstructions, req.ID, req.Content)
 	}
 
 	if b.config.Agent.Mode == "auracle" || b.config.Agent.Mode == "vibe" {
@@ -345,208 +360,21 @@ User Request (Thread ID: %s):
 		}
 	}
 
-	if b.config.Agent.Mode == "custom" {
-		var activeAgent *sys.CustomAgent
-		for _, a := range b.config.Agent.CustomAgents {
-			if a.Name == b.config.Agent.ActiveCustom {
-				activeAgent = &a
-				break
-			}
-		}
-
-		if activeAgent != nil {
-			if !silent {
-				tooling.ReportStatus("🌌", "vibe-agent", fmt.Sprintf("Executing via Agentic Vibe: %s", activeAgent.Name))
-			}
-			augmentedPrompt = fmt.Sprintf("Agentic Vibe Instructions: %s\n\n%s", activeAgent.Prompt, augmentedPrompt)
-
-			if len(activeAgent.Tools) > 0 {
-				toolDefs = b.tools.GetPromptDefinitions(activeAgent.Tools)
-			}
-		}
-	}
-
-	maxTurns := 10
-	history := augmentedPrompt
-	var fullResponse strings.Builder
-	var fullReasoning strings.Builder
-	var totalUsage model.Usage
-	b.detector = NewLoopDetector(10)
-
-	for i := 0; i < maxTurns; i++ {
+	if activeAgent != nil {
 		if !silent {
-			tooling.ReportStatus("🔄", "loop", fmt.Sprintf("Turn %d/%d: Thinking...", i+1, maxTurns))
+			tooling.ReportStatus("🌌", "vibe-agent", fmt.Sprintf("Executing via Agentic Vibe: %s", activeAgent.Name))
 		}
-
-		var resp string
-		var reasoning string
-		var usage model.Usage
-		var generateErr error
-
-		generateErr = backoff.Retry(func() error {
-			var err error
-			var gen model.GeneratedResponse
-			gen, err = activeModel.Provider().Generate(ctx, history)
-			resp = gen.Content
-			reasoning = gen.Reasoning
-			usage = gen.Usage
-			if err != nil {
-				if ctx.Err() != nil {
-					return backoff.Permanent(err)
-				}
-				if !silent {
-					tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying thinking... (%v)", err))
-				}
-				return err
-			}
-			return nil
-		}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
-
-		if generateErr != nil {
-			if !silent {
-				tooling.ReportStatus("❌", "error", fmt.Sprintf("Model error: %v", generateErr))
-			}
-			doctor.Send("brain", "error", "Generation failed", map[string]any{"error": generateErr.Error(), "turn": i})
-			return Response{}, fmt.Errorf("generating response: %w", generateErr)
-		}
-
-		totalUsage.InputTokens += usage.InputTokens
-		totalUsage.OutputTokens += usage.OutputTokens
-		totalUsage.TotalTokens += usage.TotalTokens
-		totalUsage.Cost += usage.Cost
-
-		// Handle reasoning (either from dedicated field or extracted from tags)
-		turnReasoning := reasoning
-		if turnReasoning == "" {
-			turnReasoning = ExtractReasoning(resp)
-		}
-		if turnReasoning != "" {
-			if fullReasoning.Len() > 0 {
-				fullReasoning.WriteString("\n\n")
-			}
-			fullReasoning.WriteString(turnReasoning)
-		}
-
-		// Clean the response content for final output
-		cleanResp := CleanResponse(resp)
-
-		if b.detector.AddAction(resp) {
-			if !silent {
-				tooling.ReportStatus("🛑", "loop-detected", "Agent stuck in a repetitive loop. Halting.")
-			}
-			doctor.Send("brain", "warning", "Loop detected", map[string]any{"response": resp})
-			finalContent := fullResponse.String()
-			if cleanResp != "" {
-				if finalContent != "" {
-					finalContent += "\n\n"
-				}
-				finalContent += cleanResp
-			}
-			finalContent += "\n\n(Stopped: Loop detected)"
-			return Response{
-				Content:   finalContent,
-				Reasoning: fullReasoning.String(),
-			}, nil
-		}
-
-		if cleanResp != "" {
-			if fullResponse.Len() > 0 {
-				fullResponse.WriteString("\n\n")
-			}
-			fullResponse.WriteString(cleanResp)
-		}
-
-		preview := cleanResp
-		if preview == "" {
-			preview = "Executing tools..."
-		}
-		if len(preview) > 100 {
-			preview = preview[:100] + "..."
-		}
-		if !silent {
-			tooling.ReportStatus("💬", "response", preview)
-		}
-
-		executed, resultVal, interventionErr, execErr := b.executeToolCalls(ctx, resp, promptIntent)
-
-		if interventionErr != nil {
-			if !silent {
-				tooling.ReportStatus("⚠️", "intervention", "User approval required")
-			}
-			return Response{}, interventionErr
-		}
-
-		if executed && b.detector.AddAction(resultVal) {
-			if !silent {
-				tooling.ReportStatus("🛑", "loop-detected", "Tool results are repetitive. Halting.")
-			}
-			finalContent := fullResponse.String() + "\n\n(Stopped: Loop detected in tool results)"
-			return Response{
-				Content:   finalContent,
-				Reasoning: fullReasoning.String(),
-			}, nil
-		}
-
-		if !executed {
-			if !silent {
-				tooling.ReportStatus("✅", "done", "Task complete")
-			}
-			finalContent := fullResponse.String()
-			session.AddThread(&tooling.Thread{
-				ID:       req.ID,
-				Prompt:   req.Content,
-				Response: finalContent,
-				Metadata: map[string]interface{}{
-					"prompt_intent":    promptIntent,
-					"recommendations":  recs,
-					"response_raw_len": len(finalContent),
-					"usage":            totalUsage,
-					"reasoning":        fullReasoning.String(),
-				},
-			})
-			_ = b.memory.Store(req.ID, finalContent)
-			_ = b.StoreState(sessionID+"_obj", session)
-			return Response{
-				Content:   finalContent,
-				Reasoning: fullReasoning.String(),
-				Metadata: map[string]interface{}{
-					"recommendations": recs,
-					"usage":           totalUsage,
-				},
-			}, nil
-		}
-
-		history += "\n" + resp
-
-		if execErr != nil {
-			if !silent {
-				tooling.ReportStatus("❌", "tool", fmt.Sprintf("Tool error: %v", execErr))
-			}
-			history += fmt.Sprintf("\n\nObservation: Tool execution failed: %v\n\nContinue executing the remaining steps. Output the next tool call.", execErr)
-		} else {
-			resultPreview := resultVal
-			if len(resultPreview) > 80 {
-				resultPreview = resultPreview[:80] + "..."
-			}
-			if !silent {
-				tooling.ReportStatus("✅", "tool", fmt.Sprintf("Result: %s", resultPreview))
-			}
-			history += fmt.Sprintf("\n\nObservation: Tool output:\n%s\n\nOriginal request: %s\n\nIf there are more steps to complete, output the next tool call now. Only provide a summary when ALL tasks are done.", resultVal, req.Content)
-		}
-
-		_ = b.memory.Store(req.ID+"_step_"+fmt.Sprint(i), resultVal)
+		augmentedPrompt = fmt.Sprintf("Agentic Vibe Instructions: %s\n\n%s", activeAgent.Prompt, augmentedPrompt)
 	}
 
-	if !silent {
-		tooling.ReportStatus("⚠️", "limit", "Agent loop limit reached")
-	}
-	finalContent := fullResponse.String() + "\n\n(Stopped: Agent loop limit reached)"
-
-	return Response{
-
-		Content: finalContent,
-
-		Reasoning: fullReasoning.String(),
-	}, nil
-
+	return b.runAgent(ctx, agentRunParams{
+		activeModel: activeModel,
+		session:     session,
+		sessionID:   sessionID,
+		req:         req,
+		basePrompt:  augmentedPrompt,
+		intent:      promptIntent,
+		silent:      silent,
+		recs:        recs,
+	})
 }

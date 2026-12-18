@@ -1,0 +1,544 @@
+package brain
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/cenkalti/backoff/v4"
+	"github.com/nathfavour/vibeauracle/internal/doctor"
+	"github.com/nathfavour/vibeauracle/model"
+	"github.com/nathfavour/vibeauracle/prompt"
+	"github.com/nathfavour/vibeauracle/tooling"
+)
+
+const (
+	defaultContextBudget       = 24000
+	defaultMaxObservationChars = 12000
+	defaultMaxConsecutiveErrs  = 8
+	defaultMaxRepeats          = 3
+	defaultToolTimeoutSeconds  = 120
+)
+
+var defaultAgentToolNames = []string{
+	"sys_read_file",
+	"sys_write_file",
+	"sys_patch",
+	"fs_list_dir",
+	"fs_grep",
+	"fs_stat",
+	"sys_shell_exec",
+	"sys_info",
+	"sys_tool_wand",
+	"lang_detect",
+	"lang_outline",
+	"lang_index",
+	"lang_check",
+	"tester",
+	"scm_status",
+	"scm_add",
+	"scm_commit",
+}
+
+type agentLimits struct {
+	MaxTurns             int
+	ContextBudget        int
+	MaxObservationChars  int
+	MaxConsecutiveErrors int
+	MaxRepeats           int
+	ToolTimeout          time.Duration
+	MaxTotalTokens       int
+}
+
+func (b *Brain) agentLimits() agentLimits {
+	limits := agentLimits{
+		ContextBudget:        defaultContextBudget,
+		MaxObservationChars:  defaultMaxObservationChars,
+		MaxConsecutiveErrors: defaultMaxConsecutiveErrs,
+		MaxRepeats:           defaultMaxRepeats,
+		ToolTimeout:          time.Duration(defaultToolTimeoutSeconds) * time.Second,
+	}
+	if b == nil || b.config == nil {
+		return limits
+	}
+	a := b.config.Agent
+	limits.MaxTurns = a.MaxTurns
+	if a.ContextBudget > 0 {
+		limits.ContextBudget = a.ContextBudget
+	}
+	if a.MaxObservationChars > 0 {
+		limits.MaxObservationChars = a.MaxObservationChars
+	}
+	if a.MaxConsecutiveErrors > 0 {
+		limits.MaxConsecutiveErrors = a.MaxConsecutiveErrors
+	}
+	if a.MaxRepeats > 0 {
+		limits.MaxRepeats = a.MaxRepeats
+	}
+	if a.ToolTimeoutSeconds > 0 {
+		limits.ToolTimeout = time.Duration(a.ToolTimeoutSeconds) * time.Second
+	}
+	limits.MaxTotalTokens = a.MaxTotalTokens
+	return limits
+}
+
+func (b *Brain) agentToolDefinitions(customSubset []string) string {
+	if len(customSubset) > 0 {
+		return b.tools.GetCompactPromptDefinitions(customSubset)
+	}
+	seen := make(map[string]bool, len(defaultAgentToolNames))
+	subset := make([]string, 0, len(defaultAgentToolNames))
+	for _, name := range defaultAgentToolNames {
+		if !seen[name] {
+			seen[name] = true
+			subset = append(subset, name)
+		}
+	}
+	// Keep non-deferred external tools (e.g. MCP meta tools) visible.
+	for _, t := range b.tools.List() {
+		m := t.Metadata()
+		if m.Source != "system" && !m.Deferred && !seen[m.Name] {
+			seen[m.Name] = true
+			subset = append(subset, m.Name)
+		}
+	}
+	return b.tools.GetCompactPromptDefinitions(subset)
+}
+
+type agentTranscriptEntry struct {
+	Turn int
+	Kind string
+	Text string
+}
+
+type agentRunState struct {
+	turns                int
+	entries              []agentTranscriptEntry
+	touchedFiles         map[string]struct{}
+	toolCalls            int
+	toolErrors           int
+	consecutiveFailTurns int
+	parseFailures        int
+	repeatCounts         map[string]int
+	totalUsage           model.Usage
+}
+
+func newAgentRunState() *agentRunState {
+	return &agentRunState{
+		touchedFiles: make(map[string]struct{}),
+		repeatCounts: make(map[string]int),
+	}
+}
+
+func (s *agentRunState) addEntry(turn int, kind, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	s.entries = append(s.entries, agentTranscriptEntry{Turn: turn, Kind: kind, Text: text})
+}
+
+func (s *agentRunState) addUsage(u model.Usage) {
+	s.totalUsage.InputTokens += u.InputTokens
+	s.totalUsage.OutputTokens += u.OutputTokens
+	s.totalUsage.TotalTokens += u.TotalTokens
+	s.totalUsage.Cost += u.Cost
+}
+
+func usageTokenCount(u model.Usage) int {
+	if u.TotalTokens > 0 {
+		return u.TotalTokens
+	}
+	return u.InputTokens + u.OutputTokens
+}
+
+func (s *agentRunState) renderState(turn int, limits agentLimits) string {
+	var b strings.Builder
+	if limits.MaxTurns > 0 {
+		fmt.Fprintf(&b, "turn %d/%d\n", turn, limits.MaxTurns)
+	} else {
+		fmt.Fprintf(&b, "turn %d (unlimited; stop when the request is complete)\n", turn)
+	}
+	fmt.Fprintf(&b, "tools_called=%d tool_errors=%d", s.toolCalls, s.toolErrors)
+	if s.consecutiveFailTurns > 0 {
+		fmt.Fprintf(&b, " consecutive_failed_turns=%d", s.consecutiveFailTurns)
+	}
+	b.WriteString("\n")
+	files := sortedFileList(s.touchedFiles)
+	if len(files) == 0 {
+		b.WriteString("files_changed=none\n")
+	} else {
+		if len(files) > 8 {
+			files = append(files[:8], fmt.Sprintf("+%d more", len(files)-8))
+		}
+		fmt.Fprintf(&b, "files_changed=%s\n", strings.Join(files, ", "))
+	}
+	b.WriteString("Next response: emit tool call JSON to continue, or plain text with no JSON to finish the task.\n")
+	b.WriteString("If a tool failed, fix the arguments or change approach; never repeat the identical failing call.\n")
+	return b.String()
+}
+
+func (s *agentRunState) renderPrompt(base string, turn int, limits agentLimits) string {
+	stateBlock := s.renderState(turn, limits)
+	budget := limits.ContextBudget
+	if budget <= 0 {
+		budget = defaultContextBudget
+	}
+	overhead := utf8.RuneCountInString(base) + utf8.RuneCountInString(stateBlock) +
+		len("\n\nAGENT STATE:\n\n\nTRANSCRIPT:\n") + 96
+	available := budget - overhead
+	if available < 600 {
+		available = 600
+	}
+
+	var selected []string
+	used := 0
+	skipped := 0
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		line := formatTranscriptEntry(s.entries[i])
+		lineLen := utf8.RuneCountInString(line)
+		if used+lineLen > available {
+			if len(selected) == 0 {
+				truncated := truncateMiddleRunes(line, available)
+				selected = append(selected, truncated)
+				used += utf8.RuneCountInString(truncated)
+			}
+			skipped = i + 1
+			break
+		}
+		selected = append(selected, line)
+		used += lineLen
+	}
+	for i, j := 0, len(selected)-1; i < j; i, j = i+1, j-1 {
+		selected[i], selected[j] = selected[j], selected[i]
+	}
+
+	var b strings.Builder
+	b.WriteString(base)
+	b.WriteString("\n\nAGENT STATE:\n")
+	b.WriteString(stateBlock)
+	b.WriteString("\n\nTRANSCRIPT:\n")
+	if skipped > 0 {
+		fmt.Fprintf(&b, "(Compacted %d older entries; see AGENT STATE summary.)\n", skipped)
+	}
+	if len(selected) == 0 {
+		b.WriteString("(No tool calls yet.)\n")
+	} else {
+		b.WriteString(strings.Join(selected, "\n"))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func formatTranscriptEntry(e agentTranscriptEntry) string {
+	kind := e.Kind
+	if kind == "" {
+		kind = "note"
+	}
+	return fmt.Sprintf("[turn %d %s] %s", e.Turn, kind, e.Text)
+}
+
+func (b *Brain) generateAgentTurn(ctx context.Context, activeModel *model.Model, promptText string, silent bool) (model.GeneratedResponse, error) {
+	var gen model.GeneratedResponse
+	err := backoff.Retry(func() error {
+		g, err := activeModel.Provider().Generate(ctx, promptText)
+		if err != nil {
+			if ctx.Err() != nil {
+				return backoff.Permanent(err)
+			}
+			if !silent {
+				tooling.ReportStatus("⏳", "retry", fmt.Sprintf("Retrying thinking... (%v)", err))
+			}
+			return err
+		}
+		gen = g
+		return nil
+	}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
+	return gen, err
+}
+
+type agentRunParams struct {
+	activeModel *model.Model
+	session     *tooling.Session
+	sessionID   string
+	req         Request
+	basePrompt  string
+	intent      prompt.Intent
+	silent      bool
+	recs        []prompt.Recommendation
+}
+
+func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error) {
+	limits := b.agentLimits()
+	state := newAgentRunState()
+	var fullResponse strings.Builder
+	var fullReasoning strings.Builder
+
+	finalize := func(stopReason string) Response {
+		finalContent := fullResponse.String()
+		if stopReason != "" {
+			if finalContent != "" {
+				finalContent += "\n\n"
+			}
+			finalContent += fmt.Sprintf("(Stopped: %s)", stopReason)
+		}
+		metadata := map[string]interface{}{
+			"recommendations": p.recs,
+			"usage":           state.totalUsage,
+			"agent_turns":     state.turns,
+			"tool_calls":      state.toolCalls,
+			"tool_errors":     state.toolErrors,
+			"files_changed":   sortedFileList(state.touchedFiles),
+			"stopped_reason":  stopReason,
+		}
+		if p.session != nil {
+			threadMeta := map[string]interface{}{
+				"prompt_intent":    p.intent,
+				"recommendations":  p.recs,
+				"response_raw_len": len(finalContent),
+				"usage":            state.totalUsage,
+				"reasoning":        fullReasoning.String(),
+				"agent_turns":      state.turns,
+				"files_changed":    sortedFileList(state.touchedFiles),
+				"stopped_reason":   stopReason,
+			}
+			p.session.AddThread(&tooling.Thread{
+				ID:       p.req.ID,
+				Prompt:   p.req.Content,
+				Response: finalContent,
+				Metadata: threadMeta,
+			})
+		}
+		if b.memory != nil {
+			_ = b.memory.Store(p.req.ID, finalContent)
+		}
+		if b.memory != nil && p.session != nil && p.sessionID != "" {
+			_ = b.StoreState(p.sessionID+"_obj", p.session)
+		}
+		if !p.silent {
+			if stopReason == "" {
+				tooling.ReportStatus("✅", "done", "Task complete")
+			} else {
+				tooling.ReportStatus("⚠️", "limit", stopReason)
+			}
+		}
+		if stopReason != "" {
+			doctor.Send("brain", "warning", "Agent stopped", map[string]any{"reason": stopReason, "turns": state.turns})
+		}
+		return Response{
+			Content:   finalContent,
+			Reasoning: fullReasoning.String(),
+			Metadata:  metadata,
+		}
+	}
+
+	for turn := 1; ; turn++ {
+		if limits.MaxTurns > 0 && turn > limits.MaxTurns {
+			return finalize(fmt.Sprintf("agent turn limit reached (%d)", limits.MaxTurns)), nil
+		}
+		if limits.MaxTotalTokens > 0 && usageTokenCount(state.totalUsage) >= limits.MaxTotalTokens {
+			return finalize(fmt.Sprintf("token budget reached (%d)", limits.MaxTotalTokens)), nil
+		}
+		if !p.silent {
+			if limits.MaxTurns > 0 {
+				tooling.ReportStatus("🔄", "loop", fmt.Sprintf("Turn %d/%d: Thinking...", turn, limits.MaxTurns))
+			} else {
+				tooling.ReportStatus("🔄", "loop", fmt.Sprintf("Turn %d: Thinking...", turn))
+			}
+		}
+
+		turnPrompt := state.renderPrompt(p.basePrompt, turn, limits)
+		gen, err := b.generateAgentTurn(ctx, p.activeModel, turnPrompt, p.silent)
+		if err != nil {
+			if !p.silent {
+				tooling.ReportStatus("❌", "error", fmt.Sprintf("Model error: %v", err))
+			}
+			doctor.Send("brain", "error", "Generation failed", map[string]any{"error": err.Error(), "turn": turn})
+			return Response{}, fmt.Errorf("generating response: %w", err)
+		}
+
+		state.turns = turn
+		usage := gen.Usage
+		if usage.TotalTokens == 0 {
+			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+		}
+		state.addUsage(usage)
+
+		reasoning := gen.Reasoning
+		if reasoning == "" {
+			reasoning = ExtractReasoning(gen.Content)
+		}
+		if reasoning != "" {
+			if fullReasoning.Len() > 0 {
+				fullReasoning.WriteString("\n\n")
+			}
+			fullReasoning.WriteString(reasoning)
+		}
+
+		parsed := ParseToolCalls(gen.Content)
+		cleanResp := CleanResponseWithParsed(gen.Content, parsed)
+		if cleanResp != "" {
+			if fullResponse.Len() > 0 {
+				fullResponse.WriteString("\n\n")
+			}
+			fullResponse.WriteString(cleanResp)
+		}
+
+		preview := cleanResp
+		if preview == "" {
+			preview = "Executing tools..."
+		}
+		preview = truncateMiddleRunes(preview, 100)
+		if !p.silent {
+			tooling.ReportStatus("💬", "response", preview)
+		}
+
+		// Plain text with no tool calls finishes the task.
+		if len(parsed.Calls) == 0 && len(parsed.Errors) == 0 {
+			if cleanResp == "" && strings.TrimSpace(gen.Content) == "" {
+				state.consecutiveFailTurns++
+				state.addEntry(turn, "error", "Assistant returned an empty response. Continue the task with a tool call or provide a final plain-text answer.")
+				if limits.MaxConsecutiveErrors > 0 && state.consecutiveFailTurns >= limits.MaxConsecutiveErrors {
+					return finalize(fmt.Sprintf("%d consecutive failed turns", state.consecutiveFailTurns)), nil
+				}
+				continue
+			}
+			if cleanResp == "" && len(state.entries) > 0 {
+				// A thought-only turn does not finish an in-progress task.
+				state.consecutiveFailTurns++
+				state.addEntry(turn, "error", "Assistant produced no visible answer or tool call. Continue with a tool call or a plain-text final answer.")
+				if limits.MaxConsecutiveErrors > 0 && state.consecutiveFailTurns >= limits.MaxConsecutiveErrors {
+					return finalize(fmt.Sprintf("%d consecutive failed turns", state.consecutiveFailTurns)), nil
+				}
+				continue
+			}
+			return finalize(""), nil
+		}
+
+		// Parse errors without any parsed calls: feed the error back for repair.
+		if len(parsed.Calls) == 0 {
+			state.parseFailures++
+			state.consecutiveFailTurns++
+			for _, perr := range parsed.Errors {
+				state.addEntry(turn, "error", fmt.Sprintf("Tool call JSON error: %s. Emit valid JSON like {\"tool\":\"name\",\"parameters\":{...}}, or answer in plain text if done.", perr))
+			}
+			if limits.MaxConsecutiveErrors > 0 && state.consecutiveFailTurns >= limits.MaxConsecutiveErrors {
+				return finalize(fmt.Sprintf("%d consecutive failed turns", state.consecutiveFailTurns)), nil
+			}
+			continue
+		}
+
+		if cleanResp != "" {
+			state.addEntry(turn, "assistant", truncateMiddleRunes(cleanResp, 1500))
+		}
+		for _, perr := range parsed.Errors {
+			state.parseFailures++
+			state.addEntry(turn, "error", "Tool call JSON error: "+perr)
+		}
+
+		outcomes, interventionErr := b.executeParsedCalls(ctx, parsed.Calls, p.intent, p.silent, limits)
+		if interventionErr != nil {
+			if !p.silent {
+				tooling.ReportStatus("⚠️", "intervention", "User approval required")
+			}
+			return Response{}, interventionErr
+		}
+		if ctx.Err() != nil {
+			return Response{}, ctx.Err()
+		}
+
+		anySuccess := false
+		allFailed := len(outcomes) > 0
+		var repeatWarning bool
+		var repeatHalt bool
+		var stepObs strings.Builder
+		for _, o := range outcomes {
+			state.toolCalls++
+			if o.Success {
+				anySuccess = true
+				allFailed = false
+			} else {
+				state.toolErrors++
+			}
+			label := o.ResolvedName
+			if label == "" {
+				label = o.Tool
+			}
+			obs := truncateMiddleRunes(o.Observation, limits.MaxObservationChars)
+			kind := "observation"
+			if !o.Success {
+				kind = "error"
+			}
+			state.addEntry(turn, kind, fmt.Sprintf("%s -> %s", label, obs))
+			if stepObs.Len() > 0 {
+				stepObs.WriteString("\n")
+			}
+			stepObs.WriteString(fmt.Sprintf("[%s]: %s", label, obs))
+			for _, artifact := range o.Artifacts {
+				if strings.TrimSpace(artifact) != "" {
+					state.touchedFiles[artifact] = struct{}{}
+				}
+			}
+			if limits.MaxRepeats > 0 && o.ArgsDigest != "" {
+				sig := label + "|" + o.ArgsDigest + "|" + hashBytes([]byte(o.Observation))
+				state.repeatCounts[sig]++
+				count := state.repeatCounts[sig]
+				if count == limits.MaxRepeats {
+					repeatWarning = true
+				} else if count > limits.MaxRepeats {
+					repeatHalt = true
+				}
+			}
+		}
+
+		if anySuccess {
+			state.consecutiveFailTurns = 0
+		} else if allFailed {
+			state.consecutiveFailTurns++
+		}
+		if repeatWarning {
+			state.addEntry(turn, "warning", "Identical tool call produced the same result again. Do not repeat it; change approach or finish with plain text.")
+		}
+		if b.memory != nil {
+			_ = b.memory.Store(fmt.Sprintf("%s_step_%d", p.req.ID, turn), stepObs.String())
+		}
+		if repeatHalt {
+			return finalize("repeated identical tool calls without progress"), nil
+		}
+		if limits.MaxConsecutiveErrors > 0 && state.consecutiveFailTurns >= limits.MaxConsecutiveErrors {
+			return finalize(fmt.Sprintf("%d consecutive failed turns", state.consecutiveFailTurns)), nil
+		}
+	}
+}
+
+func truncateMiddleRunes(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max < 40 {
+		return string(r[:max]) + "..."
+	}
+	head := max * 3 / 5
+	tail := max - head
+	omitted := len(r) - head - tail
+	return string(r[:head]) + fmt.Sprintf("\n... [truncated %d chars] ...\n", omitted) + string(r[len(r)-tail:])
+}
+
+func sortedFileList(set map[string]struct{}) []string {
+	if len(set) == 0 {
+		return []string{}
+	}
+	files := make([]string, 0, len(set))
+	for f := range set {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	return files
+}
