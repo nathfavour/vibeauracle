@@ -137,7 +137,7 @@ func needsBrain(args []string) bool {
 			continue
 		}
 		switch a {
-		case "mcp", "kylrix", "version", "config", "completion", "help", "uninstall", "rollback", "update", "system-install":
+		case "mcp", "kylrix", "lang", "version", "config", "completion", "help", "uninstall", "rollback", "update", "system-install":
 			return false
 		}
 		return true

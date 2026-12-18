@@ -45,6 +45,10 @@ func (p *SystemProvider) Provide(ctx context.Context) ([]Tool, error) {
 		&FetchURLTool{},
 		&WebSearchTool{},
 		&GHSearchTool{},
+		&LangDetectTool{},
+		&LangOutlineTool{},
+		&LangIndexTool{},
+		&LangCheckTool{},
 	}
 
 	if p.lspMgr != nil {
