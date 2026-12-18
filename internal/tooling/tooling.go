@@ -94,6 +94,12 @@ type Registry struct {
 	providers []ToolProvider
 	tools     map[string]Tool
 	mu        sync.RWMutex
+	revision  uint64
+
+	promptMu     sync.Mutex
+	defsRevision uint64
+	defsValid    bool
+	defsCache    string
 }
 
 func NewRegistry() *Registry {
@@ -146,6 +152,7 @@ func (r *Registry) Sync(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.tools = next
+	r.revision++
 	r.mu.Unlock()
 	return nil
 }
@@ -154,6 +161,7 @@ func (r *Registry) Register(t Tool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tools[t.Metadata().Name] = t
+	r.revision++
 }
 
 func (r *Registry) Get(name string) (Tool, bool) {
@@ -217,9 +225,33 @@ func (r *Registry) Search(query string) []Tool {
 // GetPromptDefinitions returns a schema-rich definition.
 // If subset is nil, returns all. If subset is provided, returns only those tools.
 func (r *Registry) GetPromptDefinitions(subset []string) string {
+	cacheable := len(subset) == 0
+	if cacheable {
+		r.promptMu.Lock()
+		defer r.promptMu.Unlock()
+		r.mu.RLock()
+		if r.defsValid && r.defsRevision == r.revision {
+			cached := r.defsCache
+			r.mu.RUnlock()
+			return cached
+		}
+		revision := r.revision
+		result := r.buildPromptDefinitions(nil)
+		r.mu.RUnlock()
+		r.mu.Lock()
+		r.defsCache = result
+		r.defsRevision = revision
+		r.defsValid = true
+		r.mu.Unlock()
+		return result
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return r.buildPromptDefinitions(subset)
+}
 
+// buildPromptDefinitions renders prompt definitions; caller holds r.mu.
+func (r *Registry) buildPromptDefinitions(subset []string) string {
 	var targets []Tool
 	var deferred []string
 
