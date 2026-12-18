@@ -170,11 +170,11 @@ func (s *System) layers(intent Intent, wd string) []string {
 	case IntentAsk:
 		layers = append(layers, "Mode: answer clearly and briefly. Do not use tools.")
 	case IntentPlan:
-		layers = append(layers, "Mode: plan the smallest set of steps that deliver most of the value.")
+		layers = append(layers, "Mode: plan the smallest set of steps that deliver most of the value. Use tools to inspect when needed.")
 	case IntentCRUD:
-		layers = append(layers, "Mode: make surgical file changes. Prefer sys_patch for existing files.")
+		layers = append(layers, "Mode: execute the task end-to-end. Make surgical file changes, prefer sys_patch for existing files, and verify when practical.")
 	case IntentAuracle:
-		layers = append(layers, "Mode: autonomous agent loop. Focus on the next highest-leverage action.")
+		layers = append(layers, "Mode: autonomous coding loop. Work until the request is complete; focus on the highest-leverage next action and verify results.")
 		layers = append(layers, AURACLE_SYSTEM_PROMPT)
 	case IntentVibe:
 		layers = append(layers, "Mode: external agent backend. Emit raw technical output with no filler.")
@@ -186,6 +186,24 @@ func (s *System) layers(intent Intent, wd string) []string {
 
 	return layers
 }
+
+// ToolProtocolInstructions is the compact tool-use contract shared by the
+// prompt system and fallback prompt builder.
+const ToolProtocolInstructions = `TOOL PROTOCOL:
+- To call a tool, emit a JSON object: {"tool":"tool_name","parameters":{...}}
+- Multiple calls in one turn are allowed: [{"tool":"a","parameters":{...}},{"tool":"b","parameters":{...}}]
+- Flat arguments also work: {"tool":"sys_read_file","path":"file.go"}
+- Fenced JSON blocks and <tool_call> tags are accepted.
+- After each tool result you get another turn. Keep going until the task is complete.
+- When the task is complete, reply with normal plain text and no tool call JSON. That ends the task.
+- If a needed tool is not listed, use sys_tool_wand {"action":"search","query":"..."} to discover it.
+- Read before editing. Use sys_patch for existing files; sys_write_file for new files or full rewrites.
+- If a call fails, read the error, fix the arguments or change approach, and never repeat the exact same failing call.
+- Keep patches minimal, exact, and context-rich. If many files are involved, fix the highest-leverage file first.
+- Final answer: concise summary of changes and verification.
+
+Example:
+{"tool":"sys_patch","parameters":{"path":"internal/example.go","patch":"--- a/internal/example.go\n+++ b/internal/example.go\n@@ -1,3 +1,3 @@\n- old\n+ new\n"}}`
 
 func (s *System) compose(intent Intent, layers []string, recall string, snapshot sys.Snapshot, toolDefs string, userText string, history string) string {
 	b := strings.Builder{}
@@ -219,22 +237,11 @@ func (s *System) compose(intent Intent, layers []string, recall string, snapshot
 	// Security: Only provide tool definitions and instructions if the intent is TASK-ORIENTED (CRUD, Plan, or Auracle).
 	// For Chat and Ask mode, we hide tools to prevent accidental/hallucinated execution.
 	if (intent == IntentCRUD || intent == IntentPlan || intent == IntentAuracle) && strings.TrimSpace(toolDefs) != "" {
-		b.WriteString("\nAVAILABLE TOOLS:\n")
+		b.WriteString("\nAVAILABLE TOOLS (name(params): description; * = required):\n")
 		b.WriteString(toolDefs)
-		b.WriteString(
-			"\nTOOL USAGE:\n" +
-				"Use tools only when they unlock the highest-impact next step.\n" +
-				"Output exactly one fenced JSON block per tool call and nothing else.\n\n" +
-				"Example:\n" +
-				"```json\n" +
-				"{\"tool\":\"sys_patch\",\"parameters\":{\"path\":\"internal/example.go\",\"patch\":\"--- a/internal/example.go\\n+++ b/internal/example.go\\n@@ -1,3 +1,3 @@\\n- old\\n+ new\\n\"}}\n" +
-				"```\n\n" +
-				"EDITING FILES:\n" +
-				"- Use sys_patch for existing files.\n" +
-				"- Use sys_write_file only for new files or tiny full rewrites.\n" +
-				"- Keep patches minimal, exact, and context-rich.\n" +
-				"- If the change spans many files, fix the highest-leverage file first.\n",
-		)
+		b.WriteString("\n")
+		b.WriteString(ToolProtocolInstructions)
+		b.WriteString("\n")
 	}
 
 	b.WriteString("\nUSER PROMPT:\n")
