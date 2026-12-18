@@ -105,6 +105,9 @@ func New() *Brain {
 	}
 	b.memory = vcontext.NewMemory(provider)
 	b.prompts = prompt.New(cfg, b.memory, &prompt.NoopRecommender{}, b.model)
+	if cwd, err := os.Getwd(); err == nil {
+		b.prompts.SetProjectContext(projectBrief(cwd))
+	}
 	b.syncRuntimeWiring()
 
 	go b.autodetectBestModel()

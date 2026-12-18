@@ -22,11 +22,16 @@ type System struct {
 
 	// Budgeting to avoid unintended spend.
 	recoUsed int
+	// Offline project context (languages, markers) injected into prompts.
+	projectContext string
 }
 
 func New(cfg *sys.Config, memory Memory, recommender Recommender, model Model) *System {
 	return &System{cfg: cfg, memory: memory, recommender: recommender, model: model}
 }
+
+// SetProjectContext sets the offline project summary injected into prompts.
+func (s *System) SetProjectContext(ctx string) { s.projectContext = ctx }
 
 // SetRecommender updates the active recommender.
 func (s *System) SetRecommender(r Recommender) {
@@ -215,6 +220,11 @@ func (s *System) compose(intent Intent, layers []string, recall string, snapshot
 
 	b.WriteString("\nSYSTEM SNAPSHOT:\n")
 	b.WriteString(fmt.Sprintf("CWD: %s\nCPU: %.2f%%\nMEM: %.2f%%\n", snapshot.WorkingDir, snapshot.CPUUsage, snapshot.MemoryUsage))
+	if strings.TrimSpace(s.projectContext) != "" {
+		b.WriteString("\nPROJECT CONTEXT:\n")
+		b.WriteString(s.projectContext)
+		b.WriteString("\n")
+	}
 
 	// Security: Only provide tool definitions and instructions if the intent is TASK-ORIENTED (CRUD, Plan, or Auracle).
 	// For Chat and Ask mode, we hide tools to prevent accidental/hallucinated execution.

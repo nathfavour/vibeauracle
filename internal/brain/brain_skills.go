@@ -1,8 +1,12 @@
 package brain
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/nathfavour/vibeauracle/tooling/lang"
 )
 
 // SkillInfo represents a discovered agent skill.
@@ -76,4 +80,22 @@ func (b *Brain) DiscoverSkills() []SkillInfo {
 // GetSkills returns the currently discovered skills.
 func (b *Brain) GetSkills() []SkillInfo {
 	return b.skillDirectories
+}
+
+// projectBrief summarizes detected languages offline for prompt injection.
+func projectBrief(root string) string {
+	info, err := lang.Detect(root)
+	if err != nil || len(info.Languages) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for _, l := range info.Languages {
+		fmt.Fprintf(&sb, "- %s: %d files", l.Language, l.Files)
+		if len(l.Markers) > 0 {
+			sb.WriteString(" (" + strings.Join(l.Markers, ", ") + ")")
+		}
+		sb.WriteString("\n")
+	}
+	sb.WriteString("Prefer lang_outline, lang_index and lang_check for offline structural analysis before reading many files.")
+	return sb.String()
 }
