@@ -252,8 +252,9 @@ func ensureKylrixSession(ctx context.Context, mgr *mcp.Manager, st *kylrixState,
 		title = "vibeauracle harness session"
 	}
 	created, err := kyCall(ctx, mgr, "mcp__kylrix__create_agent_session", map[string]any{
-		"title":   title,
-		"harness": "vibeaura",
+		"title":       title,
+		"harness":     "vibeaura",
+		"workspaceId": workspaceID,
 	})
 	if err != nil {
 		return "", err
