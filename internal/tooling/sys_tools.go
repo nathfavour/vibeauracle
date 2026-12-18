@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/nathfavour/vibeauracle/sys"
@@ -133,7 +134,7 @@ type ShellExecTool struct{}
 func (t *ShellExecTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_shell_exec",
-		Description: "Execute a shell command.",
+		Description: "Execute a shell command. Use the full command string (supports pipes, &&, redirects); optional args run the command directly without a shell.",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleEngineer},
@@ -142,8 +143,8 @@ func (t *ShellExecTool) Metadata() ToolMetadata {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"command": {"type": "string", "description": "The command to execute"},
-				"args": {"type": "array", "items": {"type": "string"}, "description": "Arguments for the command"}
+				"command": {"type": "string", "description": "The shell command to execute"},
+				"args": {"type": "array", "items": {"type": "string"}, "description": "Optional argv for direct execution when command is a binary"}
 			},
 			"required": ["command"]
 		}`),
@@ -161,7 +162,16 @@ func (t *ShellExecTool) Execute(ctx context.Context, args json.RawMessage) (*Too
 
 	ReportStatus("🐚", "exec", fmt.Sprintf("Running: %s %v", input.Command, input.Args))
 
-	cmd := exec.CommandContext(ctx, input.Command, input.Args...)
+	var cmd *exec.Cmd
+	if len(input.Args) == 0 {
+		if runtime.GOOS == "windows" {
+			cmd = exec.CommandContext(ctx, "cmd", "/C", input.Command)
+		} else {
+			cmd = exec.CommandContext(ctx, "sh", "-c", input.Command)
+		}
+	} else {
+		cmd = exec.CommandContext(ctx, input.Command, input.Args...)
+	}
 	output, err := cmd.CombinedOutput()
 	status := "success"
 	if err != nil {

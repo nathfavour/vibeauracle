@@ -252,25 +252,7 @@ func (r *Registry) GetPromptDefinitions(subset []string) string {
 
 // buildPromptDefinitions renders prompt definitions; caller holds r.mu.
 func (r *Registry) buildPromptDefinitions(subset []string) string {
-	var targets []Tool
-	var deferred []string
-
-	if len(subset) == 0 {
-		for _, t := range r.tools {
-			m := t.Metadata()
-			if m.Deferred {
-				deferred = append(deferred, m.Name)
-				continue
-			}
-			targets = append(targets, t)
-		}
-	} else {
-		for _, name := range subset {
-			if t, ok := r.tools[name]; ok {
-				targets = append(targets, t)
-			}
-		}
-	}
+	targets, deferred := r.promptTargetsLocked(subset)
 
 	// Deterministic ordering keeps prompts cache-friendly and diffable.
 	sort.Slice(targets, func(i, j int) bool { return targets[i].Metadata().Name < targets[j].Metadata().Name })
@@ -291,11 +273,143 @@ func (r *Registry) buildPromptDefinitions(subset []string) string {
 		sb.WriteString("---\n")
 	}
 	if len(deferred) > 0 {
-		sb.WriteString("## Deferred MCP tools (use mcp_tools to inspect, mcp_call to invoke)\n")
+		sb.WriteString("## Deferred tools (use sys_tool_wand search or mcp_tools to discover)\n")
 		sb.WriteString(strings.Join(deferred, ", "))
 		sb.WriteString("\n---\n")
 	}
 	return sb.String()
+}
+
+// GetCompactPromptDefinitions renders a dense, low-token tool listing for
+// small or weak models. Parameter summaries keep names, types and required
+// markers instead of full JSON Schemas.
+func (r *Registry) GetCompactPromptDefinitions(subset []string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	targets, deferred := r.promptTargetsLocked(subset)
+	sort.Slice(targets, func(i, j int) bool { return targets[i].Metadata().Name < targets[j].Metadata().Name })
+
+	var sb strings.Builder
+	for _, t := range targets {
+		m := t.Metadata()
+		desc := oneLine(m.Description)
+		if len([]rune(desc)) > 170 {
+			desc = string([]rune(desc)[:167]) + "..."
+		}
+		if params := summarizeToolParams(m.Parameters); params != "" {
+			fmt.Fprintf(&sb, "- %s(%s): %s\n", m.Name, params, desc)
+		} else {
+			fmt.Fprintf(&sb, "- %s: %s\n", m.Name, desc)
+		}
+	}
+	if len(deferred) > 0 {
+		fmt.Fprintf(&sb, "More tools are available (%d hidden); discover with sys_tool_wand {action:\"search\",query:\"...\"} or mcp_tools.\n", len(deferred))
+	}
+	return sb.String()
+}
+
+func (r *Registry) promptTargetsLocked(subset []string) ([]Tool, []string) {
+	var targets []Tool
+	var deferred []string
+	if len(subset) == 0 {
+		for _, t := range r.tools {
+			m := t.Metadata()
+			if m.Deferred {
+				deferred = append(deferred, m.Name)
+				continue
+			}
+			targets = append(targets, t)
+		}
+	} else {
+		for _, name := range subset {
+			if t, ok := r.tools[name]; ok {
+				targets = append(targets, t)
+			}
+		}
+	}
+	return targets, deferred
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func summarizeToolParams(raw json.RawMessage) string {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return ""
+	}
+	var schema struct {
+		Type       any                       `json:"type"`
+		Properties map[string]map[string]any `json:"properties"`
+		Required   []string                  `json:"required"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil || len(schema.Properties) == 0 {
+		return ""
+	}
+	req := make(map[string]bool, len(schema.Required))
+	for _, name := range schema.Required {
+		req[name] = true
+	}
+	names := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var parts []string
+	for _, name := range names {
+		prop := schema.Properties[name]
+		typ := compactType(prop["type"])
+		if typ == "" {
+			typ = "any"
+		}
+		if enumVals, ok := prop["enum"].([]any); ok && len(enumVals) > 0 && len(enumVals) <= 5 {
+			var vals []string
+			for _, v := range enumVals {
+				vals = append(vals, fmt.Sprint(v))
+			}
+			typ += "[" + strings.Join(vals, "|") + "]"
+		}
+		marker := ""
+		if req[name] {
+			marker = "*"
+		}
+		parts = append(parts, name+":"+typ+marker)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func compactType(v any) string {
+	switch t := v.(type) {
+	case string:
+		switch t {
+		case "string":
+			return "str"
+		case "integer":
+			return "int"
+		case "number":
+			return "num"
+		case "boolean":
+			return "bool"
+		case "array":
+			return "arr"
+		case "object":
+			return "obj"
+		default:
+			return t
+		}
+	case []any:
+		var out []string
+		for _, item := range t {
+			if s, ok := item.(string); ok {
+				out = append(out, compactType(s))
+			}
+		}
+		return strings.Join(out, "|")
+	default:
+		return ""
+	}
 }
 
 // CoreTools returns the list of names for "always-on" tools.
