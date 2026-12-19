@@ -768,11 +768,72 @@ func (m *model) handleSessionCommand(parts []string) (tea.Model, tea.Cmd) {
 
 func (m *model) handleMcpCommand(parts []string) (tea.Model, tea.Cmd) {
 	if len(parts) < 2 {
-		m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Manage Model Context Protocol servers.\n\nUsage: /mcp <subcommand>\nSubcommands: /list, /tools [server], /call <tool> [json], /add <name> <command|--url> [args...], /logs"))
-		return m, nil
+		m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Manage Model Context Protocol servers.\n\nUsage: /mcp <subcommand>\nSubcommands: /list, /tools [server], /call <tool> [json], /add <name> <command|http url> [args...], /remove <name>, /logs"))
+		return m.mcpDone()
 	}
 
 	sub := strings.ToLower(strings.TrimPrefix(parts[1], "/"))
+
+	switch sub {
+	case "add":
+		if len(parts) < 4 {
+			m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Usage: /mcp /add <name> <command> [args...] or /mcp /add <name> http <url>"))
+			return m.mcpDone()
+		}
+		name := strings.TrimPrefix(parts[2], "/")
+		cfg := mcp.ServerConfig{Name: name}
+		if parts[3] == "http" {
+			if len(parts) < 5 {
+				m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Usage: /mcp /add <name> http <url>"))
+				return m.mcpDone()
+			}
+			cfg.Type = "http"
+			cfg.URL = parts[4]
+		} else if strings.HasPrefix(parts[3], "http://") || strings.HasPrefix(parts[3], "https://") {
+			cfg.Type = "http"
+			cfg.URL = parts[3]
+		} else {
+			cfg.Type = "stdio"
+			cfg.Command = strings.TrimPrefix(parts[3], "/")
+			if len(parts) > 4 {
+				cfg.Args = parts[4:]
+			}
+		}
+		if err := mcp.SaveServer(cfg); err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" MCP ADD FAILED ")+"\n"+err.Error())
+			return m.mcpDone()
+		}
+		refreshErr := m.refreshMCP()
+		msg := systemStyle.Render(" MCP ADDED ") + " " + name + "\n" +
+			subtleStyle.Render("config saved and tool registry refreshed")
+		if refreshErr != nil {
+			msg = systemStyle.Render(" MCP ADDED ") + " " + name + "\n" +
+				errorStyle.Render("refresh failed: "+refreshErr.Error())
+		}
+		m.messages = append(m.messages, msg)
+		return m.mcpDone()
+
+	case "remove", "rm", "delete":
+		if len(parts) < 3 {
+			m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Usage: /mcp /remove <name>"))
+			return m.mcpDone()
+		}
+		name := strings.TrimPrefix(parts[2], "/")
+		if err := mcp.RemoveServer(name); err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" MCP REMOVE FAILED ")+"\n"+err.Error())
+			return m.mcpDone()
+		}
+		refreshErr := m.refreshMCP()
+		msg := systemStyle.Render(" MCP REMOVED ") + " " + name + "\n" +
+			subtleStyle.Render("config saved and tool registry refreshed")
+		if refreshErr != nil {
+			msg = systemStyle.Render(" MCP REMOVED ") + " " + name + "\n" +
+				errorStyle.Render("refresh failed: "+refreshErr.Error())
+		}
+		m.messages = append(m.messages, msg)
+		return m.mcpDone()
+	}
+
 	mgr := m.brain.MCP()
 	owned := false
 	if mgr == nil {
@@ -794,20 +855,24 @@ func (m *model) handleMcpCommand(parts []string) (tea.Model, tea.Cmd) {
 	case "list":
 		var sb strings.Builder
 		sb.WriteString(systemStyle.Render(" MCP SERVERS ") + "\n")
-		for _, name := range mgr.ServerNames() {
-			cfg, _ := mgr.ServerConfig(name)
+		cfg := mgr.Config()
+		for _, name := range cfg.Names() {
+			s := cfg.Servers[name]
 			kind := "stdio"
-			if cfg.IsHTTP() {
+			if s.IsHTTP() {
 				kind = "http"
 			}
 			state := "ready"
-			if cfg.Disabled {
+			if s.Disabled {
 				state = "disabled"
 			}
-			sb.WriteString(fmt.Sprintf("• %s (%s, %s) - %s\n", aiStyle.Render(name), kind, state, cfg.Endpoint()))
+			sb.WriteString(fmt.Sprintf("• %s (%s, %s) - %s\n", aiStyle.Render(name), kind, state, s.Endpoint()))
 		}
-		if cfg := mgr.Config(); cfg != nil && cfg.GlobalPath != "" {
+		if cfg.GlobalPath != "" {
 			sb.WriteString(subtleStyle.Render("config: " + cfg.GlobalPath))
+		}
+		if cfg.ProjectPath != "" {
+			sb.WriteString("\n" + subtleStyle.Render("project: "+cfg.ProjectPath))
 		}
 		m.messages = append(m.messages, strings.TrimRight(sb.String(), "\n"))
 	case "tools":
@@ -867,31 +932,6 @@ func (m *model) handleMcpCommand(parts []string) (tea.Model, tea.Cmd) {
 			text = text[:4000] + "\n… (truncated)"
 		}
 		m.messages = append(m.messages, systemStyle.Render(" MCP CALL ")+" "+aiStyle.Render(tool)+"\n"+text)
-	case "add":
-		if len(parts) < 4 {
-			m.messages = append(m.messages, systemStyle.Render(" MCP ")+"\n"+helpStyle.Render("Usage: /mcp /add <name> <command> [args...] or /mcp /add <name> http <url>"))
-			break
-		}
-		name := strings.TrimPrefix(parts[2], "/")
-		cfg := mcp.ServerConfig{Name: name}
-		if parts[3] == "http" || strings.HasPrefix(parts[3], "http://") || strings.HasPrefix(parts[3], "https://") {
-			cfg.Type = "http"
-			cfg.URL = parts[3]
-			if strings.HasPrefix(parts[3], "http") && len(parts) > 4 {
-				cfg.URL = parts[4]
-			}
-		} else {
-			cfg.Type = "stdio"
-			cfg.Command = strings.TrimPrefix(parts[3], "/")
-			if len(parts) > 4 {
-				cfg.Args = parts[4:]
-			}
-		}
-		if err := mcp.SaveServer(cfg); err != nil {
-			m.messages = append(m.messages, errorStyle.Render(" MCP ADD FAILED ")+"\n"+err.Error())
-			break
-		}
-		m.messages = append(m.messages, systemStyle.Render(" MCP ADDED ")+" "+name+"\n"+subtleStyle.Render("Restart or run /mcp /list to connect."))
 	case "logs", "errors":
 		errs := mgr.Errors()
 		var sb strings.Builder
@@ -908,9 +948,22 @@ func (m *model) handleMcpCommand(parts []string) (tea.Model, tea.Cmd) {
 		m.messages = append(m.messages, errorStyle.Render(" Unknown MCP subcommand: ")+sub)
 	}
 
+	return m.mcpDone()
+}
+
+func (m *model) mcpDone() (tea.Model, tea.Cmd) {
 	m.viewport.SetContent(m.renderMessages())
 	m.viewport.GotoBottom()
 	return m, nil
+}
+
+func (m *model) refreshMCP() error {
+	if m.brain == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return m.brain.RefreshMCP(ctx)
 }
 
 func (m *model) handleSysCommand(parts []string) (tea.Model, tea.Cmd) {

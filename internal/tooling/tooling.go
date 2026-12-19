@@ -109,7 +109,9 @@ func NewRegistry() *Registry {
 }
 
 func (r *Registry) RegisterProvider(p ToolProvider) {
+	r.mu.Lock()
 	r.providers = append(r.providers, p)
+	r.mu.Unlock()
 }
 
 func (r *Registry) Sync(ctx context.Context) error {

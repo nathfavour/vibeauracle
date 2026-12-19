@@ -14,9 +14,11 @@ import (
 
 // Manager owns lazily-connected MCP clients and exposes their tools.
 type Manager struct {
-	cfg     *Config
-	mu      sync.Mutex
-	clients map[string]*Client
+	cfgMu      sync.RWMutex
+	cfg        *Config
+	mu         sync.Mutex
+	generation uint64
+	clients    map[string]*Client
 	// tool cache per server
 	cache      map[string][]Tool
 	cacheAt    map[string]time.Time
@@ -47,17 +49,46 @@ func LoadManager() (*Manager, error) {
 	return NewManager(cfg), nil
 }
 
-func (m *Manager) Config() *Config { return m.cfg }
+func (m *Manager) Config() *Config {
+	m.cfgMu.RLock()
+	defer m.cfgMu.RUnlock()
+	return m.cfg
+}
 
-func (m *Manager) ServerNames() []string { return m.cfg.Names() }
+func (m *Manager) ServerNames() []string { return m.Config().Names() }
 
 func (m *Manager) ServerConfig(name string) (ServerConfig, bool) {
-	s, ok := m.cfg.Servers[name]
+	s, ok := m.Config().Servers[name]
 	return s, ok
 }
 
+// Reload swaps in the current on-disk configuration and drops live clients so
+// newly added, updated, or removed servers take effect immediately.
+func (m *Manager) Reload() error {
+	cfg, err := LoadConfig()
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	oldClients := m.clients
+	m.cfgMu.Lock()
+	m.cfg = cfg
+	m.cfgMu.Unlock()
+	m.generation++
+	m.clients = map[string]*Client{}
+	m.cache = map[string][]Tool{}
+	m.cacheAt = map[string]time.Time{}
+	m.lastErrs = map[string]error{}
+	m.connecting = map[string]chan struct{}{}
+	m.mu.Unlock()
+	for _, c := range oldClients {
+		_ = c.Close()
+	}
+	return nil
+}
+
 func (m *Manager) client(ctx context.Context, name string) (*Client, error) {
-	cfg, ok := m.cfg.Servers[name]
+	cfg, ok := m.Config().Servers[name]
 	if !ok {
 		return nil, fmt.Errorf("unknown MCP server %q", name)
 	}
@@ -87,21 +118,29 @@ func (m *Manager) client(ctx context.Context, name string) (*Client, error) {
 	}
 	ch := make(chan struct{})
 	m.connecting[name] = ch
+	generation := m.generation
 	m.mu.Unlock()
 
 	c := NewClient(cfg)
 	err := c.connect(ctx)
 
 	m.mu.Lock()
-	delete(m.connecting, name)
-	if err == nil {
+	if m.connecting[name] == ch {
+		delete(m.connecting, name)
+	}
+	stale := err == nil && m.generation != generation
+	if err == nil && !stale {
 		m.clients[name] = c
 		m.lastErrs[name] = nil
-	} else {
+	} else if err != nil {
 		m.lastErrs[name] = err
 	}
 	close(ch)
 	m.mu.Unlock()
+	if stale {
+		_ = c.Close()
+		return nil, fmt.Errorf("MCP server %q configuration changed; retry", name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -110,9 +149,10 @@ func (m *Manager) client(ctx context.Context, name string) (*Client, error) {
 
 // ListTools returns tools for one server or all servers when server=="".
 func (m *Manager) ListTools(ctx context.Context, server string) (map[string][]Tool, error) {
-	names := m.ServerNames()
+	cfg := m.Config()
+	names := cfg.Names()
 	if server != "" {
-		if _, ok := m.cfg.Servers[server]; !ok {
+		if _, ok := cfg.Servers[server]; !ok {
 			return nil, fmt.Errorf("unknown MCP server %q", server)
 		}
 		names = []string{server}
@@ -126,7 +166,7 @@ func (m *Manager) ListTools(ctx context.Context, server string) (map[string][]To
 	results := make(chan result, len(names))
 	var wg sync.WaitGroup
 	for _, name := range names {
-		if m.cfg.Servers[name].Disabled {
+		if cfg.Servers[name].Disabled {
 			continue
 		}
 		wg.Add(1)
@@ -216,10 +256,11 @@ func (m *Manager) Resolve(ctx context.Context, ref string) (string, string, erro
 			return parts[1], parts[2], nil
 		}
 	}
+	cfg := m.Config()
 	for _, sep := range []string{":", "."} {
 		if i := strings.Index(ref, sep); i > 0 {
 			server := ref[:i]
-			if _, ok := m.cfg.Servers[server]; ok {
+			if _, ok := cfg.Servers[server]; ok {
 				return server, ref[i+1:], nil
 			}
 		}

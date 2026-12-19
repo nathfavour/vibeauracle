@@ -274,7 +274,7 @@ var allCommands = []string{
 
 var subCommands = map[string][]string{
 	"/auth":    {"/ollama", "/openrouter", "/byok"},
-	"/mcp":     {"/list", "/tools", "/add", "/logs", "/call"},
+	"/mcp":     {"/list", "/tools", "/add", "/remove", "/logs", "/call"},
 	"/lang":    {"/detect", "/outline", "/index", "/check"},
 	"/sys":     {"/stats", "/env", "/update", "/logs"},
 	"/skill":   {"/list", "/info", "/load", "/disable"},

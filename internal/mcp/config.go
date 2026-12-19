@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -282,31 +283,74 @@ func (c *Config) Names() []string {
 
 // SaveServer writes or updates a server in the global config file.
 func SaveServer(cfg ServerConfig) error {
-	path := GlobalConfigPath()
+	cfg, err := normalizeServerConfig(cfg)
+	if err != nil {
+		return err
+	}
+	return saveServerAt(GlobalConfigPath(), cfg)
+}
+
+func saveServerAt(path string, cfg ServerConfig) error {
 	existing, err := readConfigFile(path)
 	if err != nil {
-		existing = map[string]ServerConfig{}
+		return err
 	}
-	name := cfg.Name
-	if name == "" {
-		return fmt.Errorf("server name is required")
-	}
-	existing[name] = cfg
+	existing[cfg.Name] = cfg
 	return writeConfigFile(path, existing)
 }
 
 func RemoveServer(name string) error {
-	path := GlobalConfigPath()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("server name is required")
+	}
+	return removeServerAt(GlobalConfigPath(), name)
+}
+
+func removeServerAt(path, name string) error {
 	existing, err := readConfigFile(path)
 	if err != nil {
 		return err
+	}
+	if _, ok := existing[name]; !ok {
+		return fmt.Errorf("MCP server %q is not in %s", name, path)
 	}
 	delete(existing, name)
 	return writeConfigFile(path, existing)
 }
 
+func normalizeServerConfig(cfg ServerConfig) (ServerConfig, error) {
+	cfg.Name = strings.TrimSpace(cfg.Name)
+	if cfg.Name == "" {
+		return cfg, fmt.Errorf("server name is required")
+	}
+	cfg.Type = strings.TrimSpace(cfg.Type)
+	cfg.Command = strings.TrimSpace(cfg.Command)
+	cfg.URL = strings.TrimSpace(cfg.URL)
+	if cfg.TimeoutSeconds < 0 {
+		return cfg, fmt.Errorf("timeout must not be negative")
+	}
+	if cfg.URL == "" && cfg.Command == "" {
+		return cfg, fmt.Errorf("MCP server %q requires a command or url", cfg.Name)
+	}
+	if cfg.URL != "" {
+		u, err := url.Parse(cfg.URL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return cfg, fmt.Errorf("invalid MCP url %q", cfg.URL)
+		}
+		switch strings.ToLower(cfg.Type) {
+		case "", "stdio":
+			cfg.Type = "http"
+		}
+	} else if cfg.Type == "" {
+		cfg.Type = "stdio"
+	}
+	return cfg, nil
+}
+
 func writeConfigFile(path string, servers map[string]ServerConfig) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	out := configFile{MCPServers: map[string]ServerConfig{}}
@@ -318,5 +362,27 @@ func writeConfigFile(path string, servers map[string]ServerConfig) error {
 		return err
 	}
 	data = append(data, '\n')
-	return os.WriteFile(path, data, 0o600)
+
+	tmp, err := os.CreateTemp(dir, ".mcp-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }

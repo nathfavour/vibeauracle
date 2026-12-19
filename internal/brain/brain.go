@@ -108,6 +108,27 @@ func (b *Brain) Shutdown() error {
 // MCP returns the Brain's MCP manager (may be nil).
 func (b *Brain) MCP() *mcp.Manager { return b.mcpMgr }
 
+// RefreshMCP reloads MCP configuration and tool registration after a CRUD
+// operation so new servers are usable without restarting the process.
+func (b *Brain) RefreshMCP(ctx context.Context) error {
+	if b.mcpMgr != nil {
+		if err := b.mcpMgr.Reload(); err != nil {
+			return err
+		}
+	} else {
+		mgr, err := mcp.LoadManager()
+		if err != nil {
+			return err
+		}
+		if len(mgr.ServerNames()) == 0 {
+			return nil
+		}
+		b.mcpMgr = mgr
+		b.tools.RegisterProvider(mgr.ToolProvider())
+	}
+	return b.tools.Sync(ctx)
+}
+
 // Tools exposes the tool registry.
 func (b *Brain) Tools() *tooling.Registry { return b.tools }
 
