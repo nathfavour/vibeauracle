@@ -348,6 +348,7 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 	state := newAgentRunState()
 	var fullResponse strings.Builder
 	var fullReasoning strings.Builder
+	var promptCharsTotal, promptCharsLast int
 
 	emitState := func(phase string, active bool, stopped string) {
 		if b.OnAgentState == nil {
@@ -374,15 +375,18 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			finalContent += fmt.Sprintf("(Stopped: %s)", stopReason)
 		}
 		metadata := map[string]interface{}{
-			"recommendations": p.recs,
-			"usage":           state.totalUsage,
-			"agent_turns":     state.turns,
-			"tool_calls":      state.toolCalls,
-			"tool_errors":     state.toolErrors,
-			"parse_failures":  state.parseFailures,
-			"files_changed":   sortedFileList(state.touchedFiles),
-			"stopped_reason":  stopReason,
-			"auto_finished":   state.autoFinished,
+			"recommendations":    p.recs,
+			"usage":              state.totalUsage,
+			"agent_turns":        state.turns,
+			"tool_calls":         state.toolCalls,
+			"tool_errors":        state.toolErrors,
+			"parse_failures":     state.parseFailures,
+			"files_changed":      sortedFileList(state.touchedFiles),
+			"stopped_reason":     stopReason,
+			"auto_finished":      state.autoFinished,
+			"base_prompt_chars":  utf8.RuneCountInString(basePrompt),
+			"prompt_chars_last":  promptCharsLast,
+			"prompt_chars_total": promptCharsTotal,
 		}
 		if p.session != nil {
 			threadMeta := map[string]interface{}{
@@ -448,6 +452,8 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 		}
 
 		turnPrompt := state.renderPrompt(basePrompt, turn, limits)
+		promptCharsLast = utf8.RuneCountInString(turnPrompt)
+		promptCharsTotal += promptCharsLast
 		gen, err := b.generateAgentTurn(ctx, p.activeModel, turnPrompt, p.silent)
 		if err != nil {
 			if !p.silent {

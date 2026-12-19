@@ -26,6 +26,8 @@ func reportDirectUsage(resp interface{}) {
 	fmt.Fprintf(os.Stderr, "\n[usage] in=%d out=%d total=%d cost=%.6f turns=%v tool_calls=%v errors=%v parse_failures=%v\n",
 		u.InputTokens, u.OutputTokens, u.TotalTokens, u.Cost,
 		r.Metadata["agent_turns"], r.Metadata["tool_calls"], r.Metadata["tool_errors"], r.Metadata["parse_failures"])
+	fmt.Fprintf(os.Stderr, "[prompt] base_chars=%v last_chars=%v total_chars=%v\n",
+		r.Metadata["base_prompt_chars"], r.Metadata["prompt_chars_last"], r.Metadata["prompt_chars_total"])
 	if reason, _ := r.Metadata["stopped_reason"].(string); reason != "" {
 		fmt.Fprintf(os.Stderr, "[stopped] %s\n", reason)
 	}
