@@ -57,3 +57,17 @@ func TestPromptDefinitionsCacheInvalidatesOnRegister(t *testing.T) {
 		t.Fatalf("cache was not invalidated: %q", second)
 	}
 }
+
+func TestWandSurvivesProviderSync(t *testing.T) {
+	r := Setup(nil, nil, nil)
+	if _, ok := r.Get("sys_tool_wand"); !ok {
+		t.Fatal("sys_tool_wand missing after setup")
+	}
+	r.RegisterProvider(NewSystemProvider(nil, nil, nil, nil))
+	if err := r.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Get("sys_tool_wand"); !ok {
+		t.Fatal("sys_tool_wand lost after sync")
+	}
+}

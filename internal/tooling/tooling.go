@@ -141,6 +141,7 @@ type ToolProvider interface {
 type Registry struct {
 	providers []ToolProvider
 	tools     map[string]Tool
+	static    map[string]Tool
 	mu        sync.RWMutex
 	revision  uint64
 
@@ -152,7 +153,8 @@ type Registry struct {
 
 func NewRegistry() *Registry {
 	return &Registry{
-		tools: make(map[string]Tool),
+		tools:  make(map[string]Tool),
+		static: make(map[string]Tool),
 	}
 }
 
@@ -185,6 +187,12 @@ func (r *Registry) Sync(ctx context.Context) error {
 	wg.Wait()
 
 	next := make(map[string]Tool)
+	r.mu.RLock()
+	for name, t := range r.static {
+		next[name] = t
+	}
+	r.mu.RUnlock()
+	loaded := false
 	var firstErr error
 	for i, res := range results {
 		if res.err != nil {
@@ -193,11 +201,12 @@ func (r *Registry) Sync(ctx context.Context) error {
 			}
 			continue
 		}
+		loaded = true
 		for _, t := range res.tools {
 			next[t.Metadata().Name] = t
 		}
 	}
-	if len(next) == 0 && firstErr != nil {
+	if !loaded && firstErr != nil {
 		return firstErr
 	}
 	r.mu.Lock()
@@ -210,7 +219,9 @@ func (r *Registry) Sync(ctx context.Context) error {
 func (r *Registry) Register(t Tool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.tools[t.Metadata().Name] = t
+	name := t.Metadata().Name
+	r.tools[name] = t
+	r.static[name] = t
 	r.revision++
 }
 
@@ -344,8 +355,8 @@ func (r *Registry) GetCompactPromptDefinitions(subset []string) string {
 	for _, t := range targets {
 		m := t.Metadata()
 		desc := oneLine(m.Description)
-		if len([]rune(desc)) > 96 {
-			desc = string([]rune(desc)[:93]) + "..."
+		if len([]rune(desc)) > 64 {
+			desc = string([]rune(desc)[:61]) + "..."
 		}
 		if params := summarizeToolParams(m.Parameters); params != "" {
 			fmt.Fprintf(&sb, "- %s(%s): %s\n", m.Name, params, desc)

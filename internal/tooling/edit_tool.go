@@ -21,7 +21,7 @@ func NewEditFileTool(f sys.FS) *EditFileTool {
 func (t *EditFileTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_edit",
-		Description: "Edit an existing file by replacing an exact substring. old must match once unless all=true. Cheapest edit tool.",
+		Description: "Replace exact unique substring in an existing file (cheapest edit).",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},
@@ -55,6 +55,9 @@ func (t *EditFileTool) Execute(ctx context.Context, args json.RawMessage) (*Tool
 	}
 	if input.Old == "" {
 		return editError(fmt.Errorf("old text is required; use sys_write_file to create or rewrite a file"))
+	}
+	if input.Old == input.New {
+		return editError(fmt.Errorf("old and new are identical; nothing to change"))
 	}
 
 	raw, err := t.fs.ReadFile(input.Path)

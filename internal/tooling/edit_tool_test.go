@@ -56,3 +56,11 @@ func TestReadFileToolLineRange(t *testing.T) {
 		t.Fatalf("content = %q", res.Content)
 	}
 }
+
+func TestEditFileToolRejectsNoOp(t *testing.T) {
+	fs := &MockFS{Files: map[string][]byte{"a.txt": []byte("hello\n")}}
+	tool := NewEditFileTool(fs)
+	if _, err := tool.Execute(context.Background(), json.RawMessage(`{"path":"a.txt","old":"hello","new":"hello"}`)); err == nil {
+		t.Fatal("expected no-op edit error")
+	}
+}
