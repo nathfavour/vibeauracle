@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -15,7 +13,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/google/uuid"
 	"github.com/nathfavour/vibeauracle/brain"
-	"github.com/nathfavour/vibeauracle/internal/watcher"
 	vmodel "github.com/nathfavour/vibeauracle/model"
 	"github.com/nathfavour/vibeauracle/prompt"
 	"github.com/nathfavour/vibeauracle/reactor"
@@ -28,18 +25,16 @@ func initialModel(b *brain.Brain) *model {
 	_ = initClipboard()
 
 	ta := textarea.New()
-	ta.Placeholder = "Send a message or type / for commands..."
+	ta.Placeholder = "Ask anything, or type / for commands..."
 	ta.Focus()
 	ta.Prompt = "│ "
 	ta.CharLimit = 5000
 	ta.SetWidth(60)
 	ta.SetHeight(3)
-	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	ta.ShowLineNumbers = false
-	ta.FocusedStyle.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF00D7")).Bold(true).SetString("┃ ")
 	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
-	ta.ShowLineNumbers = false
-	ta.FocusedStyle.Text = lipgloss.NewStyle()
+	ta.FocusedStyle.Prompt = lipgloss.NewStyle().Foreground(TuiAccentDeep).Bold(true).SetString("› ")
+	ta.FocusedStyle.Text = lipgloss.NewStyle().Foreground(TuiText)
 
 	ea := textarea.New()
 	ea.Placeholder = "Edit file... (Esc to cancel, Ctrl+S to save)"
@@ -67,8 +62,7 @@ func initialModel(b *brain.Brain) *model {
 		banner:      banner,
 
 		// Thinking / Agentic Process State
-		thinkingLog: []StatusEvent{},
-		isThinking:  false,
+		isThinking: false,
 
 		updater: NewAsyncUpdateManager(),
 
@@ -86,10 +80,8 @@ func initialModel(b *brain.Brain) *model {
 		// Anyisland Management
 		isManaged: sys.IsManagedByAnyisland(),
 
-		// Sidebar & Focus
-		sidebar:         NewSidebarManager(),
-		focusScores:     make(map[string]float64),
-		lastFocusUpdate: time.Now(),
+		// Sidebar
+		sidebar: NewSidebarManager(),
 	}
 
 	m.loadDynamicCommands()
@@ -111,12 +103,7 @@ func initialModel(b *brain.Brain) *model {
 				// Append a system note about the update
 				ensureBanner(&m.messages, banner)
 
-				updateMsg := lipgloss.NewStyle().
-					Border(lipgloss.RoundedBorder()).
-					BorderForeground(lipgloss.Color("62")).
-					Padding(0, 1).
-					Foreground(lipgloss.Color("10")).
-					Render(fmt.Sprintf("⚡ UPDATED TO %s", "LATEST"))
+				updateMsg := tuiBadge("updated", TuiBg, TuiSuccess) + " " + subtleStyle.Render("resumed session")
 
 				m.messages = append(m.messages, updateMsg)
 
@@ -174,38 +161,35 @@ func initialModel(b *brain.Brain) *model {
 	if len(state.Messages) == 0 {
 		cfg := b.Config().(*sys.Config)
 		provider := cfg.Model.Provider
+		modelName := shortenModelName(cfg.Model.Name)
+		accent := TuiAccentDeep
 		switch provider {
 		case "openrouter":
-			welcome := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#6366F1")).
-				Padding(0, 1).
-				Bold(true).
-				Render(" 🛰 OPENROUTER CONNECTED ")
-			m.messages = append(m.messages, welcome)
-			m.messages = append(m.messages, subtleStyle.Render("Using OpenRouter. Model: "+cfg.Model.Name))
+			accent = TuiViolet
 		case "byok":
-			welcome := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#10a37f")).
-				Padding(0, 1).
-				Bold(true).
-				Render(" 🔑 BYOK CONNECTED ")
-			m.messages = append(m.messages, welcome)
-			m.messages = append(m.messages, subtleStyle.Render("Using OpenAI-compatible endpoint. Model: "+cfg.Model.Name))
+			accent = TuiSuccess
 		case "ollama":
-			welcome := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#7D56F4")). // VibeAuracle Purple
-				Padding(0, 1).
-				Bold(true).
-				Render(" 🦙 LOCAL OLLAMA ")
-			m.messages = append(m.messages, welcome)
-			m.messages = append(m.messages, subtleStyle.Render("Running locally. Model: "+cfg.Model.Name))
-		default:
-			m.messages = append(m.messages, "Type "+systemStyle.Render("/help")+" to see available commands.")
+			accent = TuiAssistant
 		}
-		m.messages = append(m.messages, subtleStyle.Render("Session: ")+aiStyle.Render(m.brain.GetSessionPath()))
+		if provider == "" {
+			provider = "auto"
+		}
+		badge := tuiBadge(strings.ToUpper(provider), TuiBg, accent)
+		modelLabel := modelName
+		if modelLabel == "" {
+			modelLabel = "no model selected"
+		}
+		m.messages = append(m.messages, badge+" "+titleStyle.Render(modelLabel))
+		detail := "type a request or /help to inspect commands"
+		if provider == "ollama" {
+			detail = "local runtime ready · type a request or /help"
+		} else if provider == "openrouter" {
+			detail = "remote runtime ready · type a request or /help"
+		} else if provider == "byok" {
+			detail = "custom endpoint ready · type a request or /help"
+		}
+		m.messages = append(m.messages, subtleStyle.Render(detail))
+		m.messages = append(m.messages, subtleStyle.Render("workspace ")+aiStyle.Render(m.brain.GetSessionPath()))
 		m.renderMessages()
 		m.updateViewport()
 		m.viewport.GotoTop()
@@ -249,7 +233,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.focus {
 		case focusInput:
 			m.textarea, tiCmd = m.textarea.Update(msg)
-			m.updateFocusScores()
 
 			// Adaptive Height: Adjust textarea height based on content
 			lines := strings.Count(m.textarea.Value(), "\n") + 1
@@ -262,9 +245,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if newHeight != m.textarea.Height() {
 				m.textarea.SetHeight(newHeight)
-				// Trigger a resize-like logic to recompute viewport height
-				m.viewport.Height = m.height - m.textarea.Height() - 8
-				m.perusalVp.Height = m.viewport.Height
+				m.applyLayout()
 			}
 		case focusConvo:
 			m.viewport, vpCmd = m.viewport.Update(msg)
@@ -289,19 +270,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.width = msg.Width
 		m.height = msg.Height
-
-		if m.showTree {
-			m.viewport.Width = (msg.Width / 2) - 2
-			m.perusalVp.Width = msg.Width - m.viewport.Width - 4
-		} else {
-			m.viewport.Width = msg.Width - 2
-		}
-
-		m.textarea.SetWidth(m.viewport.Width + 2)
-		m.editArea.SetWidth(m.perusalVp.Width)
-		m.viewport.Height = msg.Height - m.textarea.Height() - 8
-		m.perusalVp.Height = m.viewport.Height
-		m.editArea.SetHeight(m.perusalVp.Height - 2)
+		m.applyLayout()
 
 		// Defer expensive rendering to a command to avoid hanging the UI
 		return m, func() tea.Msg {
@@ -440,45 +409,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.wasStreaming {
 			// Response already handled by streaming, just reset flag
 			m.wasStreaming = false
-			// Persist thinking trace if any
-			if len(m.thinkingLog) > 0 {
-				var b strings.Builder
-				for _, log := range m.thinkingLog {
-					b.WriteString(fmt.Sprintf("  %s %s\n", log.Icon, log.Message))
-				}
-				m.messages = append(m.messages, subtleStyle.Render(b.String()))
-			}
 
 			// Proactive Recommendations UI (for streaming case)
 			if meta, ok := msg.Metadata["recommendations"].([]prompt.Recommendation); ok && len(meta) > 0 {
-				var rb strings.Builder
-				rb.WriteString("\n" + lipgloss.NewStyle().Foreground(highlight).Render("💡 Recommended Actions:") + "\n")
-				for _, r := range meta {
-					rb.WriteString(fmt.Sprintf("  %s %s\n", aiStyle.Render("• "+r.Title), helpStyle.Render(r.Description)))
-				}
-				m.messages = append(m.messages, rb.String())
+				m.messages = append(m.messages, m.renderRecommendations(meta))
 			}
 		} else {
-			// Persist the thinking trace faintly
-			if len(m.thinkingLog) > 0 {
-				var b strings.Builder
-				for _, log := range m.thinkingLog {
-					b.WriteString(fmt.Sprintf("  %s %s\n", log.Icon, log.Message))
-				}
-				m.messages = append(m.messages, subtleStyle.Render(b.String()))
-			}
-
 			// Label: Auracle
 			m.messages = append(m.messages, aiStyle.Render("Auracle: ")+m.styleMessage(msg.Content))
 
 			// Proactive Recommendations UI
 			if meta, ok := msg.Metadata["recommendations"].([]prompt.Recommendation); ok && len(meta) > 0 {
-				var rb strings.Builder
-				rb.WriteString("\n" + lipgloss.NewStyle().Foreground(highlight).Render("💡 Recommended Actions:") + "\n")
-				for _, r := range meta {
-					rb.WriteString(fmt.Sprintf("  %s %s\n", aiStyle.Render("• "+r.Title), helpStyle.Render(r.Description)))
-				}
-				m.messages = append(m.messages, rb.String())
+				m.messages = append(m.messages, m.renderRecommendations(meta))
 			}
 		}
 
@@ -488,11 +430,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activeBlock = ""
 		}
 
+		m.agentState.Active = false
+		if m.agentState.Phase == "" {
+			m.agentState.Phase = "done"
+		}
 		m.saveState()
-		// Auto-focus back to input and clear thinking log for next turn
 		m.focus = focusInput
 		m.textarea.Focus()
-		m.thinkingLog = nil
 
 		if m.isAuracleMode {
 			m.isAuracleMode = false
@@ -512,51 +456,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			waitForUpdateTick(),
 		)
 
+	case agentStateMsg:
+		m.agentState = brain.AgentState(msg)
+		if m.agentState.Active {
+			m.isThinking = true
+		}
+		return m, nil
+
 	case statusMsg:
-		m.lastStatus = StatusEvent(msg)
-		// Map step/type to block header with more color
-		header := ""
-		switch msg.Step {
-		case "think":
-			header = thinkHeaderStyle.Background(lipgloss.Color("#5F00FF")).Render(" 🧠 THINKING ")
-		case "plan":
-			header = thinkHeaderStyle.Background(lipgloss.Color("#AF00FF")).Render(" 📝 PLANNING ")
-		case "exec", "tool":
-			header = modificationHeaderStyle.Background(lipgloss.Color("#D700FF")).Render(" 🔧 EXECUTING ")
-		case "done":
-			header = decisionHeaderStyle.Background(lipgloss.Color("#00AF00")).Render(" ✅ COMPLETE ")
-		case "delegation":
-			header = delegationHeaderStyle.Background(lipgloss.Color("#00AFD7")).Render(" 🚀 DELEGATING ")
-		default:
-			header = thinkHeaderStyle.Render(" ◆ " + strings.ToUpper(msg.Step) + " ")
+		ev := StatusEvent(msg)
+		m.lastStatus = ev
+		m.machineLog = append(m.machineLog, ev)
+		if len(m.machineLog) > 40 {
+			m.machineLog = m.machineLog[len(m.machineLog)-40:]
 		}
-
-		// Format block body
-		body := msg.Message
-		if msg.Extra != "" {
-			if strings.HasPrefix(msg.Extra, "cmd:") {
-				cmd := strings.TrimPrefix(msg.Extra, "cmd:")
-				body += "\n\n" + lipgloss.NewStyle().Foreground(lipgloss.Color("#00FF00")).Render("$ "+cmd)
-			} else if strings.HasPrefix(msg.Extra, "file:") {
-				parts := strings.SplitN(strings.TrimPrefix(msg.Extra, "file:"), "\n", 2)
-				if len(parts) == 2 {
-					body += fmt.Sprintf("\n\n📄 Writing to %s:\n```\n%s\n```",
-						lipgloss.NewStyle().Bold(true).Render(parts[0]),
-						parts[1])
-				}
-			} else if strings.HasPrefix(msg.Extra, "patch:") {
-				parts := strings.SplitN(strings.TrimPrefix(msg.Extra, "patch:"), "\n", 2)
-				if len(parts) == 2 {
-					body += fmt.Sprintf("\n\n🩹 Patching %s:\n```diff\n%s\n```",
-						lipgloss.NewStyle().Bold(true).Render(parts[0]),
-						parts[1])
-				}
-			}
-		}
-
-		// Update active block
-		m.activeBlock = fmt.Sprintf("%s\n%s", header, blockBodyStyle.Render(body))
 		// Immediate O(1) viewport update
+		m.activeBlock = m.renderActivityBlock(ev)
 		m.updateViewport()
 		return m, waitForStatus()
 
@@ -567,13 +482,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fsEventMsg:
 		// Reload current tree if directory changed or if we are in focus
 		m.loadTree(m.currentPath)
-		// Boost focus on the affected file if it's a WRITE or CREATE
-		if msg.Type == watcher.EventWrite || msg.Type == watcher.EventCreate {
-			rel, err := filepath.Rel(m.currentPath, msg.Path)
-			if err == nil && !strings.HasPrefix(rel, "..") {
-				m.focusScores[rel] = 1.0
-			}
-		}
 		return m, m.asyncRender()
 
 	case streamDeltaMsg:
@@ -582,7 +490,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.wasStreaming = true
 		}
 		m.streamingContent.WriteString(msg.Delta)
-		m.lastStreamContent = aiStyle.Render("Auracle: ") + m.styleMessage(m.streamingContent.String()) + subtleStyle.Render("▌")
+		m.lastStreamContent = m.renderStreamBlock(m.streamingContent.String())
 		// Immediate O(1) viewport update (bypassing full re-render)
 		m.updateViewport()
 		return m, nil
@@ -629,10 +537,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.messages = append(m.messages, errorStyle.Render(" TOOL ERROR ")+"\n"+result.Error.Error())
 			} else {
 				m.messages = append(m.messages, aiStyle.Render("Tool: ")+m.styleMessage(result.Content))
-				// Capture output for sidebar
-				if cmd, ok := result.Meta["command"].(string); ok && (cmd == "ls" || cmd == "git") {
-					m.lastCmdOutput = result.Content
-				}
 			}
 		} else if msg.result != nil {
 			m.messages = append(m.messages, aiStyle.Render("Result: ")+fmt.Sprintf("%v", msg.result))
@@ -644,4 +548,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, tea.Batch(tiCmd, vpCmd, eaCmd, pvCmd)
+}
+
+func (m *model) renderRecommendations(recs []prompt.Recommendation) string {
+	var rb strings.Builder
+	rb.WriteString(lipgloss.NewStyle().Foreground(TuiAccent).Bold(true).Render("▸ recommendations"))
+	for _, r := range recs {
+		rb.WriteString("\n" + aiStyle.Render("• "+r.Title) + " " + helpStyle.Render(r.Description))
+	}
+	return rb.String()
 }

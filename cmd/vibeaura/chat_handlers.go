@@ -72,9 +72,12 @@ func (m *model) handleChatKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.suggestionIdx = (m.suggestionIdx - 1 + len(m.suggestions)) % len(m.suggestions)
 			return m, nil
 		case "enter":
-			return m.applySuggestion()
+			mdl, cmd := m.applySuggestion()
+			m.applyLayout()
+			return mdl, cmd
 		case "esc":
 			m.suggestions = nil
+			m.applyLayout()
 			return m, nil
 		}
 	}
@@ -162,6 +165,7 @@ func (m *model) handleChatKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	default:
 		val := m.textarea.Value()
 		m.updateSuggestions(val)
+		m.applyLayout()
 
 		// If we just typed /models /use, trigger model discovery if empty
 		if strings.HasSuffix(val, "/models /use ") && len(m.allModelDiscoveries) == 0 {
@@ -261,6 +265,7 @@ func (m *model) handleEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *model) handleSlashCommand(cmd string) (tea.Model, tea.Cmd) {
 	m.textarea.Reset()
 	m.suggestions = nil
+	m.applyLayout()
 
 	// Normalize: handle both "/models/list" and "/models /list"
 	raw := strings.TrimSpace(cmd)
@@ -418,6 +423,7 @@ func (m *model) handleSlashCommand(cmd string) (tea.Model, tea.Cmd) {
 
 	case "/show-tree", "/sidebar":
 		m.showTree = !m.showTree
+		m.applyLayout()
 		m.saveState()
 		// trigger resize
 		return m, func() tea.Msg { return tea.WindowSizeMsg{Width: m.width, Height: m.height} }

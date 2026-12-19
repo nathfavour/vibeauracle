@@ -30,6 +30,8 @@ type recordedFrame struct {
 
 type usageMsg vmodel.Usage
 
+type agentStateMsg brain.AgentState
+
 type fsEventMsg watcher.Event
 
 type model struct {
@@ -42,8 +44,6 @@ type model struct {
 	textarea textarea.Model
 
 	editArea textarea.Model
-
-	err error
 
 	brain *brain.Brain
 
@@ -98,9 +98,10 @@ type model struct {
 	isFilteringModels   bool
 
 	// Thinking / Agentic Process State
-	thinkingLog []StatusEvent
-	isThinking  bool
-	lastStatus  StatusEvent
+	machineLog []StatusEvent
+	agentState brain.AgentState
+	isThinking bool
+	lastStatus StatusEvent
 
 	// Updater
 	updater       *AsyncUpdateManager
@@ -129,22 +130,16 @@ type model struct {
 	// Auracle Mode
 	isAuracleMode bool
 
-	// Sidebar & Focus System
-	sidebar         *SidebarManager
-	focusScores     map[string]float64 // path -> score
-	activeFiles     []string           // ordered by score
-	lastFocusUpdate time.Time
-	lastCmdOutput   string
+	// Sidebar
+	sidebar *SidebarManager
 
 	// Non-blocking Engine
-	reactor        *reactor.Reactor
-	md             *reactor.MarkdownRenderer
-	lastRenderTime time.Time
+	reactor *reactor.Reactor
+	md      *reactor.MarkdownRenderer
 
 	// Memoization
 	lastViewportWidth int
 	lastMessageCount  int
-	memoizedView      string
 	lastStreamContent string
 
 	// Buffering for O(1) updates
@@ -185,7 +180,6 @@ type interventionState struct {
 }
 
 type StatusEvent struct {
-	Icon    string
 	Message string
 	Step    string // "plan", "exec", "reflect"
 	Type    string // "think", "decision", "action", "delegation", "modification"
@@ -226,161 +220,52 @@ type chatState struct {
 }
 
 var (
-	titleStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("#7D56F4")).
-			Padding(0, 1)
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(TuiText)
 
-	userStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#EE6FF8")).
-			Bold(true)
+	userStyle = lipgloss.NewStyle().Foreground(TuiUser).Bold(true)
 
-	aiStyle = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#04D9FF")).
-		Bold(true)
+	aiStyle = lipgloss.NewStyle().Foreground(TuiAssistant).Bold(true)
 
 	systemStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FAFAFA")).
-			Background(lipgloss.Color("#7D56F4")).
+			Foreground(TuiAccent).
+			Background(TuiSurfaceAlt).
 			Padding(0, 1).
 			Bold(true)
 
-	subtleStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#626262"))
+	subtleStyle = lipgloss.NewStyle().Foreground(TuiMuted)
 
-	errorStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FF0000")).
-			Bold(true)
+	errorStyle = lipgloss.NewStyle().Foreground(TuiError).Bold(true)
 
-	helpStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#626262"))
+	helpStyle = lipgloss.NewStyle().Foreground(TuiMuted)
 
-	highlight = lipgloss.Color("#7D56F4")
-
-	tagStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FFD700")).
-			Bold(true).
-			Italic(true)
+	tagStyle = lipgloss.NewStyle().Foreground(TuiWarning).Bold(true)
 
 	suggestionStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#7D56F4")).
-			Background(lipgloss.Color("#222222"))
-
-	selectedSuggestionStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#7D56F4")).
-				Bold(true)
-
-	treeStyle = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), false, false, false, true).
-			BorderForeground(lipgloss.Color("#444444")).
-			PaddingLeft(2)
-
-	activeBorder = lipgloss.NewStyle().
-			Border(lipgloss.ThickBorder(), true).
-			BorderForeground(lipgloss.Color("#7D56F4"))
-
-	inactiveBorder = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), true).
-			BorderForeground(lipgloss.Color("#444444"))
+			Foreground(TuiText).
+			Background(TuiSurface)
 
 	// Intervention/Approval selector styles
 	interventionBoxStyle = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#FF8C00")).
+				BorderForeground(TuiWarning).
 				Padding(1, 2).
 				MarginTop(1)
 
-	interventionTitleStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FF8C00")).
-				Bold(true)
+	interventionTitleStyle = lipgloss.NewStyle().Foreground(TuiWarning).Bold(true)
 
-	interventionChoiceStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#AAAAAA")).
-				PaddingLeft(2)
+	interventionChoiceStyle = lipgloss.NewStyle().Foreground(TuiMuted).PaddingLeft(2)
 
 	interventionSelectedStyle = lipgloss.NewStyle().
-					Foreground(lipgloss.Color("#FAFAFA")).
-					Background(lipgloss.Color("#FF8C00")).
+					Foreground(TuiText).
+					Background(lipgloss.Color("#92400E")).
 					Bold(true).
 					PaddingLeft(2)
 
-	statusLabelStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#7D56F4")).
-				Padding(0, 1).
-				Bold(true)
-
-	statusMessageStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#7D56F4")).
-				Bold(true)
-
 	auracleStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FAFAFA")).
-			Background(lipgloss.Color("#FF00D7")).
+			Foreground(TuiBg).
+			Background(TuiAccentDeep).
 			Padding(0, 1).
 			Bold(true)
-
-	// Chat Bubble Styles
-	userBubbleStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("#EE6FF8")).
-			Padding(0, 1).
-			MarginLeft(2)
-
-	aiBubbleStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("#04D9FF")).
-			Padding(0, 1).
-			MarginRight(2)
-
-	userLabelStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#EE6FF8")).
-			Bold(true).
-			MarginLeft(2)
-
-	aiLabelStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#04D9FF")).
-			Bold(true)
-
-	envStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#626262")).
-			Italic(true)
-
-	envValueStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#7D56F4")).
-			Bold(true)
-
-	// Thinking / Agentic process styles
-	thinkHeaderStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#5F5F5F")).
-				Padding(0, 1).
-				Bold(true)
-
-	decisionHeaderStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#00AF00")).
-				Padding(0, 1).
-				Bold(true)
-
-	delegationHeaderStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#00AFD7")).
-				Padding(0, 1).
-				Bold(true)
-
-	modificationHeaderStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#FAFAFA")).
-				Background(lipgloss.Color("#D75F00")).
-				Padding(0, 1).
-				Bold(true)
-
-	blockBodyStyle = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), false, false, false, true).
-			BorderForeground(lipgloss.Color("#444444")).
-			PaddingLeft(2).
-			MarginLeft(1)
 )
 
 var allCommands = []string{
@@ -394,7 +279,7 @@ var subCommands = map[string][]string{
 	"/sys":     {"/stats", "/env", "/update", "/logs"},
 	"/skill":   {"/list", "/info", "/load", "/disable"},
 	"/models":  {"/list", "/use", "/pull"},
-	"/agent":   {"/vibe", "/custom"},
+	"/agent":   {"/auracle", "/vibe", "/custom"},
 	"/session": {"/list", "/clear"},
 	"/connect": {"/list", "/new", "/join", "/close", "/clients"},
 	"/share":   {"/browser", "/tui", "/stop"},

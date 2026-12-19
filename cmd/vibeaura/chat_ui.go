@@ -13,76 +13,27 @@ import (
 	"github.com/nathfavour/vibeauracle/sys"
 )
 
+const (
+	tuiHeaderHeight = 1
+	tuiFooterHeight = 1
+)
+
 func buildBanner(width int) string {
 	if width <= 0 {
 		width = 60
 	}
-
-	// Wide terminals/panes get the big ASCII banner.
-	ascii := []string{
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#FF00D7")).Bold(true).Render("       _ _                                  _"),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#D700FF")).Bold(true).Render(" __   _(_) |__   ___  __ _ _   _ _ __ __ _  ___| | ___"),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#AF00FF")).Bold(true).Render(" \\ \\ / / | '_ \\ / _ \\/ _` | | | | '__/ _` |/ __| |/ _ \\"),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#8700FF")).Bold(true).Render("  \\ V /| | |_) |  __/ (_| | |_| | | | (_| | (__| |  __/"),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#5F00FF")).Bold(true).Render("   \\_/ |_|_.__/ \\___|\\__,_|\\__,_|_|  \\__,_|\\___|_|\\___|"),
+	line1 := lipgloss.NewStyle().Foreground(TuiAccent).Bold(true).Render("◆ agentic engineering machine")
+	line2 := subtleStyle.Render("› describe work · / commands · # files")
+	if width < 36 {
+		line2 = subtleStyle.Render("› / commands · # files")
 	}
-
-	maxASCII := 0
-	for _, l := range ascii {
-		w := lipgloss.Width(l)
-		if w > maxASCII {
-			maxASCII = w
-		}
-	}
-
-	tagline := helpStyle.Render("Distributed, System-Intimate AI Engineering Ecosystem")
-	if width >= maxASCII {
-		return strings.Join(append(append(ascii, ""), tagline), "\n") + "\n"
-	}
-
-	// Compact banner for narrow panes: multicolor title + tagline.
-	word := "vibeauracle"
-	colors := []lipgloss.Color{
-		lipgloss.Color("#FF00D7"),
-		lipgloss.Color("#D700FF"),
-		lipgloss.Color("#AF00FF"),
-		lipgloss.Color("#8700FF"),
-		lipgloss.Color("#5F00FF"),
-		lipgloss.Color("#7D56F4"),
-		lipgloss.Color("#04D9FF"),
-	}
-
-	spaced := width >= (len(word)*2 - 1)
-	title := gradientWord(word, colors, spaced)
-	if lipgloss.Width(title) > width {
-		// Fall back if spacing makes it too wide.
-		title = gradientWord(word, colors, false)
-	}
-
-	// Keep tagline only if it fits reasonably.
-	if width < 44 {
-		return title + "\n" + helpStyle.Render("System-Intimate AI") + "\n"
-	}
-	return title + "\n" + tagline + "\n"
-}
-
-func gradientWord(word string, colors []lipgloss.Color, spaced bool) string {
-	var b strings.Builder
-	colorIdx := 0
-	for _, r := range word {
-		style := lipgloss.NewStyle().Foreground(colors[colorIdx%len(colors)]).Bold(true)
-		b.WriteString(style.Render(string(r)))
-		colorIdx++
-		if spaced {
-			b.WriteString(" ")
-		}
-	}
-	return strings.TrimRight(b.String(), " ")
+	return line1 + "\n" + line2
 }
 
 func isBannerMessage(msg string) bool {
-	// This substring exists in both the wide and compact banner variants.
-	return strings.Contains(msg, "System-Intimate") || strings.Contains(msg, "_(_) |__")
+	return strings.Contains(msg, "agentic engineering machine") ||
+		strings.Contains(msg, "System-Intimate") ||
+		strings.Contains(msg, "_(_) |__")
 }
 
 func ensureBanner(messages *[]string, banner string) {
@@ -124,15 +75,245 @@ func recordTick() tea.Cmd {
 
 func waitForStatus() tea.Cmd {
 	return func() tea.Msg {
-		return statusMsg(<-StatusStream) // Update to use exposed channel
+		return statusMsg(<-StatusStream)
 	}
+}
+
+func (m *model) sidebarWidthFor(width int) int {
+	if !m.showTree || width < 76 {
+		return 0
+	}
+	if width < 110 {
+		return 30
+	}
+	return 36
+}
+
+func (m *model) suggestionLimit() int {
+	limit := 9
+	if m.height > 0 && m.height < 30 {
+		limit = 5
+	}
+	if m.height > 0 && m.height < 20 {
+		limit = 3
+	}
+	return limit
+}
+
+func (m *model) suggestionHeight() int {
+	if len(m.suggestions) == 0 {
+		return 0
+	}
+	items := len(m.suggestions)
+	if limit := m.suggestionLimit(); items > limit {
+		items = limit
+	}
+	rows := items + 2 // border
+	if m.isFilteringModels {
+		rows += 2 // filter row + rule
+		if len(m.allModelDiscoveries) == 0 {
+			rows++
+		}
+	}
+	return rows
+}
+
+func (m *model) layoutMetrics() (chatWidth, sidebarWidth, mainHeight int) {
+	height := m.height
+	if height <= 0 {
+		height = 24
+	}
+	mainHeight = height - tuiHeaderHeight - (m.textarea.Height() + 2) - tuiFooterHeight - m.suggestionHeight()
+	if mainHeight < 5 {
+		mainHeight = 5
+	}
+	sidebarWidth = m.sidebarWidthFor(m.width)
+	chatWidth = m.width - sidebarWidth
+	if chatWidth < 24 {
+		chatWidth = m.width
+		sidebarWidth = 0
+	}
+	return chatWidth, sidebarWidth, mainHeight
+}
+
+func (m *model) applyLayout() {
+	if m.width <= 0 || m.height <= 0 {
+		return
+	}
+	oldPerusalWidth := m.perusalVp.Width
+	chatWidth, sidebarWidth, mainHeight := m.layoutMetrics()
+	viewportWidth := chatWidth - 4
+	if viewportWidth < 10 {
+		viewportWidth = 10
+	}
+	viewportHeight := mainHeight - 2
+	if viewportHeight < 3 {
+		viewportHeight = 3
+	}
+	m.viewport.Width = viewportWidth
+	m.viewport.Height = viewportHeight
+	if sidebarWidth > 0 {
+		sideContent := sidebarWidth - 4
+		if sideContent < 10 {
+			sideContent = 10
+		}
+		m.perusalVp.Width = sideContent
+		m.perusalVp.Height = viewportHeight
+		m.editArea.SetWidth(sideContent)
+	} else {
+		m.perusalVp.Width = 30
+		m.perusalVp.Height = viewportHeight
+		m.editArea.SetWidth(30)
+	}
+	m.editArea.SetHeight(viewportHeight)
+	composerWidth := m.width - 4
+	if composerWidth < 12 {
+		composerWidth = 12
+	}
+	m.textarea.SetWidth(composerWidth)
+	if m.perusalVp.Width != oldPerusalWidth {
+		m.updatePerusalContent()
+	}
+}
+
+func (m *model) messageTextWidth() int {
+	w := m.viewport.Width - 3
+	if w < 10 {
+		w = 10
+	}
+	return w
+}
+
+func (m *model) machinePhase() string {
+	if m.isStreaming {
+		return "streaming"
+	}
+	if m.agentState.Phase != "" && (m.agentState.Active || m.isThinking) {
+		return m.agentState.Phase
+	}
+	if m.isThinking {
+		return "thinking"
+	}
+	if m.agentState.Phase != "" {
+		return m.agentState.Phase
+	}
+	return "idle"
+}
+
+func fitRight(left, right string, width int) string {
+	if width <= 0 {
+		return left
+	}
+	if right == "" {
+		return left
+	}
+	gap := width - lipgloss.Width(left) - lipgloss.Width(right) - 1
+	if gap < 1 {
+		return left
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+
+func (m *model) renderHeader() string {
+	cfg := m.brain.Config().(*sys.Config)
+	left := tuiBadge("VA", TuiBg, TuiAccentDeep) + " " +
+		titleStyle.Render("vibeauracle") + " " + subtleStyle.Render("v"+Version)
+	if m.isManaged {
+		left += " " + tuiBadge("managed", TuiText, TuiSurfaceAlt)
+	}
+
+	phase := m.machinePhase()
+	phaseChip := lipgloss.NewStyle().Foreground(tuiPhaseColor(phase)).Bold(true).Render("● " + phase)
+
+	provider := cfg.Model.Provider
+	if provider == "" {
+		provider = "auto"
+	}
+	modelName := shortenModelName(cfg.Model.Name)
+	if modelName == "" {
+		modelName = "no model"
+	}
+	agentMode := cfg.Agent.Mode
+	if agentMode == "" {
+		agentMode = "vibe"
+	}
+	right := strings.Join([]string{
+		subtleStyle.Render("provider ") + lipgloss.NewStyle().Foreground(TuiText).Render(provider),
+		subtleStyle.Render("model ") + lipgloss.NewStyle().Foreground(TuiAssistant).Render(modelName),
+		subtleStyle.Render("agent ") + lipgloss.NewStyle().Foreground(TuiViolet).Render(agentMode),
+		phaseChip,
+	}, subtleStyle.Render("  ·  "))
+
+	if line := fitRight(left, right, m.width); line != left {
+		return line
+	}
+	compact := strings.Join([]string{
+		lipgloss.NewStyle().Foreground(TuiAssistant).Render(provider + "/" + modelName),
+		lipgloss.NewStyle().Foreground(TuiViolet).Render(agentMode),
+		phaseChip,
+	}, subtleStyle.Render(" · "))
+	if line := fitRight(left, compact, m.width); line != left {
+		return line
+	}
+	return fitRight(left, phaseChip, m.width)
+}
+
+func (m *model) renderFooter() string {
+	var left string
+	switch {
+	case m.isAuracleMode:
+		left = auracleStyle.Render(" auracle ") + " " + subtleStyle.Render("autonomous run · ctrl+y stop")
+	case m.isRecording:
+		left = tuiBadge("REC", TuiText, TuiError) + " " + subtleStyle.Render(fmt.Sprintf("recording · %d frames · /record stop", len(m.recordedFrames)))
+	case m.isEncoding:
+		pct := 0
+		if m.encodingTotal > 0 {
+			pct = (m.encodingCurrent * 100) / m.encodingTotal
+		}
+		left = tuiBadge("ENCODE", TuiBg, TuiViolet) + " " + subtleStyle.Render(fmt.Sprintf("%d/%d frames · %d%%", m.encodingCurrent, m.encodingTotal, pct))
+	case m.isThinking || m.isStreaming:
+		phase := m.machinePhase()
+		step := m.lastStatus.Step
+		msg := m.lastStatus.Message
+		if m.isStreaming {
+			step = "streaming"
+			msg = "receiving response"
+		}
+		if step == "" {
+			step = phase
+		}
+		left = lipgloss.NewStyle().Foreground(tuiPhaseColor(phase)).Bold(true).Render("● "+strings.ToUpper(step)) +
+			" " + subtleStyle.Render(tuiTruncate(msg, 56))
+	default:
+		left = subtleStyle.Render("tab focus · ctrl+y auracle · /help commands")
+	}
+
+	right := ""
+	if m.lastUsage.TotalTokens > 0 {
+		right = subtleStyle.Render(fmt.Sprintf("tokens %d · in %d · out %d",
+			m.lastUsage.TotalTokens, m.lastUsage.InputTokens, m.lastUsage.OutputTokens))
+		if m.lastUsage.Cost > 0 {
+			right += subtleStyle.Render(fmt.Sprintf(" · $%.4f", m.lastUsage.Cost))
+		}
+	}
+	return fitRight(left, right, m.width)
+}
+
+func tuiComposerStyle(focused bool) lipgloss.Style {
+	border := TuiBorder
+	if focused {
+		border = TuiBorderFocus
+	}
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(border).
+		Padding(0, 1)
 }
 
 func (m *model) updateViewport() {
 	var full strings.Builder
 	full.WriteString(m.historyRendered)
 
-	// Append active thinking/action block
 	if m.activeBlock != "" {
 		if full.Len() > 0 {
 			full.WriteString("\n\n")
@@ -140,24 +321,23 @@ func (m *model) updateViewport() {
 		full.WriteString(m.activeBlock)
 	}
 
-	// Append active streaming content
 	if m.lastStreamContent != "" {
 		if full.Len() > 0 {
 			full.WriteString("\n\n")
 		}
-		full.WriteString(lipgloss.NewStyle().Width(m.viewport.Width).Render(m.lastStreamContent))
+		full.WriteString(m.lastStreamContent)
 	}
 
 	m.viewport.SetContent(full.String())
-	m.viewport.GotoBottom()
+	if !m.isThinking || m.viewport.AtBottom() {
+		m.viewport.GotoBottom()
+	}
 }
 
 func (m *model) styleMessage(v string) string {
 	if strings.TrimSpace(v) == "" {
 		return ""
 	}
-
-	// If it's a multi-line message (likely markdown), don't style parts
 	if strings.Contains(v, "\n") {
 		return v
 	}
@@ -165,7 +345,6 @@ func (m *model) styleMessage(v string) string {
 	parts := strings.Split(v, " ")
 	for i, p := range parts {
 		if strings.HasPrefix(p, "/") {
-			// Check if it's a known command or subcommand
 			isKnown := false
 			for _, c := range allCommands {
 				if c == p {
@@ -186,7 +365,6 @@ func (m *model) styleMessage(v string) string {
 					}
 				}
 			}
-
 			if isKnown {
 				parts[i] = systemStyle.Render(p)
 			} else {
@@ -200,15 +378,13 @@ func (m *model) styleMessage(v string) string {
 }
 
 func (m *model) renderMessages() string {
-	// Sync renderer width with viewport
-	m.md.SetWidth(m.viewport.Width)
+	width := m.messageTextWidth()
+	m.md.SetWidth(width)
 
-	// 1. If width changed, we MUST re-render EVERYTHING (unavoidable O(N), but rare)
 	if m.lastViewportWidth != m.viewport.Width {
 		var sb strings.Builder
 		for i, msg := range m.messages {
-			content := m.renderSingleMessage(msg)
-			sb.WriteString(content)
+			sb.WriteString(m.renderSingleMessage(msg))
 			if i < len(m.messages)-1 {
 				sb.WriteString("\n\n")
 			}
@@ -218,7 +394,6 @@ func (m *model) renderMessages() string {
 		m.lastMessageCount = len(m.messages)
 	}
 
-	// 2. Incremental update: If messages were added, only render the new ones
 	if len(m.messages) > m.lastMessageCount {
 		var sb strings.Builder
 		sb.WriteString(m.historyRendered)
@@ -226,290 +401,221 @@ func (m *model) renderMessages() string {
 			if sb.Len() > 0 {
 				sb.WriteString("\n\n")
 			}
-			content := m.renderSingleMessage(m.messages[i])
-			sb.WriteString(content)
+			sb.WriteString(m.renderSingleMessage(m.messages[i]))
 		}
 		m.historyRendered = sb.String()
 		m.lastMessageCount = len(m.messages)
 	}
 
-	// 3. Return the stable history.
 	return m.historyRendered
 }
 
-func (m *model) renderSingleMessage(raw string) string {
-	content := raw
-	width := m.viewport.Width - 4 // Account for padding/borders
+func messageBodyStyle(color lipgloss.Color) lipgloss.Style {
+	return lipgloss.NewStyle().
+		Border(lipgloss.NormalBorder(), false, false, false, true).
+		BorderForeground(color).
+		PaddingLeft(1)
+}
 
-	// If it's a special block message, render it raw (it's already styled)
+func (m *model) renderSingleMessage(raw string) string {
+	width := m.messageTextWidth()
+
 	if strings.HasPrefix(raw, "BLOCK:") {
 		return lipgloss.NewStyle().Width(m.viewport.Width).Render(strings.TrimPrefix(raw, "BLOCK:"))
 	}
 
-	if strings.HasPrefix(raw, userStyle.Render("User ")) {
-		inner := strings.TrimPrefix(raw, userStyle.Render("User "))
-		rendered := userLabelStyle.Render("YOU") + "\n" +
-			userBubbleStyle.Width(width).Render(inner)
-		return rendered
+	userPrefix := userStyle.Render("User ")
+	if strings.HasPrefix(raw, userPrefix) {
+		inner := strings.TrimPrefix(raw, userPrefix)
+		body := lipgloss.NewStyle().Foreground(TuiText).Render(inner)
+		return lipgloss.NewStyle().Foreground(TuiUser).Bold(true).Render("you") + "\n" +
+			messageBodyStyle(TuiUser).Render(body)
+	}
+	if strings.HasPrefix(stripANSI(raw), "User ") {
+		inner := strings.TrimSpace(strings.TrimPrefix(stripANSI(raw), "User "))
+		body := lipgloss.NewStyle().Foreground(TuiText).Render(inner)
+		return lipgloss.NewStyle().Foreground(TuiUser).Bold(true).Render("you") + "\n" +
+			messageBodyStyle(TuiUser).Render(body)
 	}
 
-	if strings.HasPrefix(raw, aiStyle.Render("Auracle: ")) {
-		inner := strings.TrimPrefix(raw, aiStyle.Render("Auracle: "))
-		// Only render markdown if it's not currently streaming
-		if !strings.HasSuffix(inner, subtleStyle.Render("▌")) {
-			rendered := aiLabelStyle.Render("AURACLE") + "\n" +
-				aiBubbleStyle.Width(width).Render(m.md.Render(inner, width))
-			return rendered
+	aiPrefix := aiStyle.Render("Auracle: ")
+	if strings.HasPrefix(raw, aiPrefix) {
+		inner := strings.TrimPrefix(raw, aiPrefix)
+		if strings.HasSuffix(inner, subtleStyle.Render("▌")) {
+			return messageBodyStyle(TuiAssistant).Render(raw)
 		}
-		// Streaming content already has Auracle: prefix from update
-		return aiBubbleStyle.Width(width).Render(raw)
+		body := m.md.Render(inner, width)
+		return lipgloss.NewStyle().Foreground(TuiAssistant).Bold(true).Render("◆ auracle") + "\n" +
+			messageBodyStyle(TuiAssistant).Render(body)
+	}
+	if strings.HasPrefix(stripANSI(raw), "Auracle: ") {
+		inner := strings.TrimSpace(strings.TrimPrefix(stripANSI(raw), "Auracle: "))
+		body := m.md.Render(inner, width)
+		return lipgloss.NewStyle().Foreground(TuiAssistant).Bold(true).Render("◆ auracle") + "\n" +
+			messageBodyStyle(TuiAssistant).Render(body)
 	}
 
-	return lipgloss.NewStyle().Width(m.viewport.Width).Render(content)
+	return lipgloss.NewStyle().Width(m.viewport.Width).Render(raw)
+}
+
+func (m *model) renderActivityBlock(ev StatusEvent) string {
+	step := ev.Step
+	if step == "" {
+		step = "activity"
+	}
+	color := tuiStepColor(step)
+	header := lipgloss.NewStyle().Foreground(color).Bold(true).Render("▸ "+strings.ToUpper(step)) +
+		" " + subtleStyle.Render(tuiTruncate(ev.Message, 90))
+
+	body := ev.Message
+	if ev.Extra != "" {
+		switch {
+		case strings.HasPrefix(ev.Extra, "cmd:"):
+			cmd := strings.TrimPrefix(ev.Extra, "cmd:")
+			body += "\n" + lipgloss.NewStyle().Foreground(TuiSuccess).Render("$ "+cmd)
+		case strings.HasPrefix(ev.Extra, "file:"):
+			parts := strings.SplitN(strings.TrimPrefix(ev.Extra, "file:"), "\n", 2)
+			if len(parts) == 2 {
+				body += fmt.Sprintf("\n%s\n```\n%s\n```",
+					lipgloss.NewStyle().Foreground(TuiAccent).Bold(true).Render(parts[0]), parts[1])
+			}
+		case strings.HasPrefix(ev.Extra, "patch:"):
+			parts := strings.SplitN(strings.TrimPrefix(ev.Extra, "patch:"), "\n", 2)
+			if len(parts) == 2 {
+				body += fmt.Sprintf("\n%s\n```diff\n%s\n```",
+					lipgloss.NewStyle().Foreground(TuiViolet).Bold(true).Render(parts[0]), parts[1])
+			}
+		}
+	}
+	return header + "\n" + messageBodyStyle(color).Render(body)
+}
+
+func (m *model) renderStreamBlock(content string) string {
+	body := m.styleMessage(content) + subtleStyle.Render("▌")
+	return lipgloss.NewStyle().Foreground(TuiAssistant).Bold(true).Render("◆ auracle") + "\n" +
+		messageBodyStyle(TuiAssistant).Render(body)
 }
 
 func (m *model) View() string {
-	header := titleStyle.Render(" vibeauracle ") + " " + helpStyle.Render("v"+Version)
+	if m.width <= 0 || m.height <= 0 {
+		return ""
+	}
+	header := m.renderHeader()
 
-	if m.isManaged {
-		header += lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#FAFAFA")).
-			Background(lipgloss.Color("#00AFD7")).
-			Padding(0, 1).
-			Bold(true).
-			MarginLeft(1).
-			Render(" MANAGED ")
+	chatPanelWidth := m.viewport.Width + 4
+	mainHeight := m.viewport.Height + 2
+
+	chatPanel := tuiPanelStyle(m.focus == focusConvo).
+		Width(chatPanelWidth - 2).
+		Height(mainHeight - 2).
+		Render(m.viewport.View())
+
+	mainContent := chatPanel
+	if sidebarWidth := m.width - chatPanelWidth; sidebarWidth >= 24 && m.showTree {
+		sidebarView := m.sidebar.View(sidebarWidth, mainHeight, m)
+		mainContent = lipgloss.JoinHorizontal(lipgloss.Top, chatPanel, sidebarView)
 	}
 
-	// Create a nice glow effect for the header on wider terminals
-	if m.width > 80 {
-		header = lipgloss.JoinHorizontal(lipgloss.Center,
-			lipgloss.NewStyle().Foreground(lipgloss.Color("#FF00D7")).Render("◆"),
-			header,
-			lipgloss.NewStyle().Foreground(lipgloss.Color("#04D9FF")).Render("◆"),
-		)
+	composerWidth := m.width - 4
+	if composerWidth < 12 {
+		composerWidth = 12
 	}
+	composer := tuiComposerStyle(m.focus == focusInput).
+		Width(m.width - 2).
+		Height(m.textarea.Height()).
+		Render(m.textarea.View())
 
-	borderWidth := m.width
-	if borderWidth > 20 {
-		borderWidth--
-	}
-	border := strings.Repeat("─", borderWidth)
+	footer := m.renderFooter()
 
-	// 1. Conversation Viewport
-	chatView := m.viewport.View()
-	if m.focus == focusConvo {
-		chatView = activeBorder.Width(m.viewport.Width).Render(chatView)
-	} else {
-		chatView = inactiveBorder.Width(m.viewport.Width).Render(chatView)
-	}
-
-	// 2. Side Pane (Fluid Sidebar)
-	mainContent := chatView
-	if m.showTree {
-		sidebarView := m.sidebar.View(m.perusalVp.Width, m.perusalVp.Height, m)
-		mainContent = lipgloss.JoinHorizontal(lipgloss.Top,
-			chatView,
-			sidebarView,
-		)
-	}
-
-	// 3. Status Bar (Dynamic & Reactive)
-	cfg := m.brain.Config().(*sys.Config)
-
-	// Colorful Chips for Env Bar
-	chipStyle := lipgloss.NewStyle().Padding(0, 1).Bold(true).Foreground(lipgloss.Color("#FAFAFA"))
-	providerChip := chipStyle.Background(lipgloss.Color("#7D56F4")).Render(strings.ToUpper(cfg.Model.Provider))
-	modelChip := chipStyle.Background(lipgloss.Color("#04D9FF")).Render(shortenModelName(cfg.Model.Name))
-	agentChip := chipStyle.Background(lipgloss.Color("#FF00D7")).Render(strings.ToUpper(cfg.Agent.Mode))
-
-	envBar := lipgloss.JoinHorizontal(lipgloss.Center,
-		subtleStyle.Render(" PROVIDER: "), providerChip,
-		subtleStyle.Render("  MODEL: "), modelChip,
-		subtleStyle.Render("  AGENT: "), agentChip,
-	)
-
-	// System Vitals (Simple Pulse)
-	res, _ := m.brain.GetSnapshot()
-	snapshot, _ := res.(sys.Snapshot)
-	vitals := fmt.Sprintf("%s %.1f%%  %s %.1f%%  %s %s",
-		subtleStyle.Render("CPU"), snapshot.CPUUsage,
-		subtleStyle.Render("MEM"), snapshot.MemoryUsage,
-		subtleStyle.Render("DIR"), filepath.Base(snapshot.WorkingDir),
-	)
-
-	statusBar := ""
-	if m.isAuracleMode {
-		label := auracleStyle.Render(" 🔮 AURACLE MODE ")
-		msg := statusMessageStyle.Render(" Running autonomously... (Ctrl+Y to stop)")
-		statusBar = "\n" + label + msg + "\n"
-	} else if m.isRecording {
-		label := lipgloss.NewStyle().Foreground(lipgloss.Color("#FAFAFA")).Background(lipgloss.Color("#FF0000")).Padding(0, 1).Bold(true).Render(" ● REC ")
-		msg := statusMessageStyle.Render(fmt.Sprintf(" Recording... (%d frames)", len(m.recordedFrames)))
-		statusBar = "\n" + label + msg + "\n"
-	} else if m.isEncoding {
-		pct := 0
-		if m.encodingTotal > 0 {
-			pct = (m.encodingCurrent * 100) / m.encodingTotal
-		}
-		label := statusLabelStyle.Render(" 🎬 ENCODING ")
-		msg := statusMessageStyle.Render(fmt.Sprintf(" Processing frames: %d/%d (%d%%)", m.encodingCurrent, m.encodingTotal, pct))
-
-		// Small progress bar
-		barWidth := 20
-		filled := (pct * barWidth) / 100
-		bar := lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Render(strings.Repeat("█", filled)) +
-			lipgloss.NewStyle().Foreground(lipgloss.Color("#444444")).Render(strings.Repeat("░", barWidth-filled))
-
-		statusBar = "\n" + label + msg + "\n" + " " + bar + "\n"
-	} else if m.isThinking || m.isStreaming {
-		statusIcon := m.lastStatus.Icon
-		if statusIcon == "" {
-			statusIcon = "⏳"
-		}
-		if m.isStreaming {
-			statusIcon = "📡"
-		}
-
-		step := m.lastStatus.Step
-		if step == "" && m.isStreaming {
-			step = "STREAMING"
-		}
-
-		label := statusLabelStyle.Render(fmt.Sprintf(" %s %s ", statusIcon, strings.ToUpper(step)))
-		msg := statusMessageStyle.Render(" " + m.lastStatus.Message)
-		if m.isStreaming {
-			msg = statusMessageStyle.Render(" Receiving response...")
-		}
-		statusBar = "\n" + label + msg + "\n"
-	} else if m.lastUsage.TotalTokens > 0 {
-		usageInfo := fmt.Sprintf(" 🪙  Tokens: %d (In: %d, Out: %d)",
-			m.lastUsage.TotalTokens, m.lastUsage.InputTokens, m.lastUsage.OutputTokens)
-		if m.lastUsage.Cost > 0 {
-			usageInfo += fmt.Sprintf(" | 💵 Cost: $%.4f", m.lastUsage.Cost)
-		}
-		statusBar = "\n" + subtleStyle.Render(usageInfo) + "\n"
-	}
-
-	// 4. Input Box (Adaptive Border)
-	inputView := m.textarea.View()
-	inputStyle := inactiveBorder
-	if m.focus == focusInput {
-		inputStyle = activeBorder
-		if len(m.textarea.Value()) > 0 {
-			// Change border color as user types
-			inputStyle = inputStyle.BorderForeground(lipgloss.Color("#FF00D7"))
-		}
-	}
-	inputView = inputStyle.Width(m.width - 2).Render(inputView)
-
-	view := fmt.Sprintf(
-		"%s\n%s\n%s\n%s\n%s\n%s\n%s%s\n%s",
-		header,
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#444444")).Render(border),
-		mainContent,
-		lipgloss.NewStyle().MarginLeft(2).Render(vitals),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#444444")).Render(border),
-		lipgloss.NewStyle().Align(lipgloss.Center).Width(m.width).Render(envBar),
-		lipgloss.NewStyle().Foreground(lipgloss.Color("#444444")).Render(border),
-		statusBar,
-		inputView,
-	)
+	suggs := ""
 	if !m.isCapturing {
-		if suggs := m.renderSuggestions(); suggs != "" {
-			view += "\n" + suggs
-		}
+		suggs = m.renderSuggestions()
 	}
-
-	return view + "\n"
+	parts := []string{header, mainContent}
+	if suggs != "" {
+		parts = append(parts, suggs)
+	}
+	parts = append(parts, composer, footer)
+	return strings.Join(parts, "\n")
 }
 
 func (m *model) renderSuggestions() string {
 	if len(m.suggestions) == 0 {
 		return ""
 	}
-
-	maxItems := 10
+	maxItems := m.suggestionLimit()
 	items := m.suggestions
 	if len(items) > maxItems {
 		items = items[:maxItems]
 	}
 
-	width := 50
-	if m.width-10 < width {
-		width = m.width - 4
+	innerWidth := m.width - 8
+	if innerWidth > 52 {
+		innerWidth = 52
+	}
+	if innerWidth < 20 {
+		innerWidth = 20
 	}
 
 	var rows []string
-
-	// Header/Filter input for model selector
 	if m.isFilteringModels {
-		filterHeader := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#7D56F4")).
-			Bold(true).
-			Padding(0, 1).
-			Render("🔍 Filter: " + m.suggestionFilter + "█")
-		rows = append(rows, filterHeader)
-		rows = append(rows, lipgloss.NewStyle().Foreground(lipgloss.Color("#444444")).Render(strings.Repeat("─", width)))
-
+		filterHeader := lipgloss.NewStyle().Foreground(TuiAccent).Bold(true).
+			Render("filter: " + m.suggestionFilter + "█")
+		rows = append(rows, lipgloss.NewStyle().Width(innerWidth).Render(filterHeader))
+		rows = append(rows, lipgloss.NewStyle().Foreground(TuiBorder).
+			Render(strings.Repeat("─", innerWidth)))
 		if len(m.allModelDiscoveries) == 0 {
-			rows = append(rows, subtleStyle.Width(width).Render("  Discovering models..."))
+			rows = append(rows, lipgloss.NewStyle().Width(innerWidth).
+				Foreground(TuiMuted).Render("  discovering models..."))
 		}
 	}
 
 	for i, s := range items {
 		selected := i == m.suggestionIdx
 
-		style := suggestionStyle
-		if selected {
-			style = selectedSuggestionStyle
-		}
-
 		name := filepath.Base(s)
-		dir := filepath.Dir(s)
-
+		meta := filepath.Dir(s)
 		if strings.Contains(s, "|") && m.isFilteringModels {
-			parts := strings.Split(s, "|")
-			provider := parts[0]
-			modelName := parts[1]
-			name = shortenModelName(modelName)
-			dir = provider
-
-		} else {
-			if m.triggerChar == "/" {
-				name = s
-			}
-			if dir == "." || m.triggerChar == "/" {
-				dir = ""
-			}
+			parts := strings.SplitN(s, "|", 2)
+			meta = parts[0]
+			name = shortenModelName(parts[1])
+		} else if m.triggerChar == "/" {
+			name = s
+			meta = ""
+		} else if meta == "." {
+			meta = ""
 		}
 
-		// Truncate name if path is too long
-		namePart := name
-		if len(namePart) > 25 {
-			namePart = namePart[:22] + "..."
+		maxName := innerWidth - 4
+		if maxName < 8 {
+			maxName = 8
 		}
+		name = tuiVisibleTruncate(name, maxName)
+		meta = tuiVisibleTruncate(meta, innerWidth/3)
 
-		dirPart := dir
-		if len(dirPart) > width-25 {
-			dirPart = "..." + dirPart[len(dirPart)-(width-28):]
-		}
-
-		// Calculate spacing for right alignment
-		spacing := width - lipgloss.Width(namePart) - lipgloss.Width(dirPart) - 2
+		spacing := innerWidth - lipgloss.Width(name) - lipgloss.Width(meta) - 2
 		if spacing < 1 {
 			spacing = 1
 		}
+		row := " " + name + strings.Repeat(" ", spacing) + meta + " "
+		if lipgloss.Width(row) > innerWidth {
+			row = tuiVisibleTruncate(row, innerWidth)
+		}
 
-		row := fmt.Sprintf(" %s%s%s ", namePart, strings.Repeat(" ", spacing), dirPart)
-		rows = append(rows, style.Width(width).Render(row))
+		style := suggestionStyle
+		if selected {
+			style = lipgloss.NewStyle().Foreground(TuiBg).Background(TuiAccentDeep).Bold(true)
+		} else if i%2 != 0 {
+			style = lipgloss.NewStyle().Foreground(TuiText).Background(TuiBg)
+		}
+		rows = append(rows, style.Width(innerWidth).Render(row))
 	}
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(highlight).
-		MarginLeft(2).
-		Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+		BorderForeground(TuiBorderFocus).
+		Padding(0, 1).
+		Render(strings.Join(rows, "\n"))
 }
 
 func (m *model) handleInterventionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -523,7 +629,6 @@ func (m *model) handleInterventionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.pendingIntervention.selected < 0 {
 			m.pendingIntervention.selected = len(m.pendingIntervention.choices) - 1
 		}
-		// Re-render the selector in place
 		m.updateInterventionDisplay()
 		return m, nil
 
@@ -536,30 +641,24 @@ func (m *model) handleInterventionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		// User confirmed their choice
 		choice := m.pendingIntervention.choices[m.pendingIntervention.selected]
 		resumeFn := m.pendingIntervention.resume
 		m.pendingIntervention = nil
 
-		// Remove the intervention UI from messages
 		if len(m.messages) > 0 {
 			m.messages = m.messages[:len(m.messages)-1]
 		}
-
-		// Show what the user chose
 		m.messages = append(m.messages, subtleStyle.Render("→ "+choice))
 
-		// Resume the agent loop
 		m.isThinking = true
 		return m, tea.Batch(m.asyncRender(), m.resumeIntervention(resumeFn, choice))
 
 	case "esc":
-		// User cancelled
 		m.pendingIntervention = nil
 		if len(m.messages) > 0 {
 			m.messages = m.messages[:len(m.messages)-1]
 		}
-		m.messages = append(m.messages, subtleStyle.Render("→ Action cancelled"))
+		m.messages = append(m.messages, subtleStyle.Render("→ action cancelled"))
 		return m, m.asyncRender()
 	}
 
@@ -579,21 +678,18 @@ func (m *model) renderInterventionSelector() string {
 	}
 
 	var lines []string
-	lines = append(lines, interventionTitleStyle.Render("⚠️  "+m.pendingIntervention.title))
+	lines = append(lines, interventionTitleStyle.Render("◆ "+m.pendingIntervention.title))
+	lines = append(lines, subtleStyle.Render("↑/↓ navigate · enter confirm · esc cancel"))
 	lines = append(lines, "")
-	lines = append(lines, helpStyle.Render("Use ↑/↓ to navigate, Enter to confirm, Esc to cancel"))
-	lines = append(lines, "")
-
 	for i, choice := range m.pendingIntervention.choices {
 		prefix := "  "
 		style := interventionChoiceStyle
 		if i == m.pendingIntervention.selected {
-			prefix = "▶ "
+			prefix = "▸ "
 			style = interventionSelectedStyle
 		}
 		lines = append(lines, style.Render(prefix+choice))
 	}
-
 	return interventionBoxStyle.Render(strings.Join(lines, "\n"))
 }
 

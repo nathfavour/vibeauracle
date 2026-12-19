@@ -187,7 +187,7 @@ func main() {
 			}
 			doctor.Send("tooling", doctor.SignalInit, fmt.Sprintf("%s %s", step, msg), nil)
 			select {
-			case StatusStream <- StatusEvent{Icon: icon, Step: step, Message: msg, Extra: extraData}:
+			case StatusStream <- StatusEvent{Step: step, Message: msg, Extra: extraData}:
 			default:
 				// Drop if buffer full
 			}
@@ -206,6 +206,9 @@ func main() {
 		}
 		b.OnUsage = func(usage vmodel.Usage) {
 			p.Send(usageMsg(usage))
+		}
+		b.OnAgentState = func(state brain.AgentState) {
+			p.Send(agentStateMsg(state))
 		}
 		b.OnFilesystemEvent = func(e watcher.Event) {
 			p.Send(fsEventMsg(e))

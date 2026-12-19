@@ -15,6 +15,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/google/uuid"
 	"github.com/nathfavour/vibeauracle/brain"
 	"github.com/nathfavour/vibeauracle/sys"
@@ -62,33 +63,59 @@ func (m *model) openFile(path string) {
 		m.isFileOpen = true
 		m.currentPath = path
 		m.editArea.SetValue(string(content))
-		m.perusalVp.SetContent(string(content))
+		m.updatePerusalContent()
 	}
 }
 
 func (m *model) updatePerusalContent() {
 	if m.isFileOpen {
+		width := m.perusalVp.Width
+		if width < 12 {
+			width = 12
+		}
+		var sb strings.Builder
+		sb.WriteString(lipgloss.NewStyle().Foreground(TuiAccent).Bold(true).Render("◆ "+filepath.Base(m.currentPath)) + "\n")
+		lines := strings.Split(m.editArea.Value(), "\n")
+		numW := len(fmt.Sprintf("%d", len(lines)))
+		for i, line := range lines {
+			line = tuiVisibleTruncate(strings.ReplaceAll(line, "\t", "  "), width-numW-4)
+			sb.WriteString(lipgloss.NewStyle().Foreground(TuiFaint).Render(fmt.Sprintf("%*d ", numW, i+1)) +
+				lipgloss.NewStyle().Foreground(TuiText).Render(line) + "\n")
+		}
+		m.perusalVp.SetContent(strings.TrimRight(sb.String(), "\n"))
 		return
 	}
+
+	width := m.perusalVp.Width
+	if width < 12 {
+		width = 12
+	}
 	var sb strings.Builder
-	sb.WriteString(systemStyle.Render(" EXPLORER: "+m.currentPath) + "\n\n")
+	sb.WriteString(lipgloss.NewStyle().Foreground(TuiAccent).Bold(true).Render("◆ "+filepath.Base(m.currentPath)) + "\n")
 	for i, entry := range m.treeEntries {
 		cursor := "  "
 		if i == m.treeCursor {
-			cursor = "> "
+			cursor = "▸ "
 		}
-		icon := "📄 "
+		name := entry.Name()
 		if entry.IsDir() {
-			icon = "📁 "
+			name += "/"
 		}
-		line := cursor + icon + entry.Name()
-		if i == m.treeCursor {
-			sb.WriteString(suggestionStyle.Render(line) + "\n")
-		} else {
-			sb.WriteString(line + "\n")
+		name = tuiVisibleTruncate(name, width-2)
+		line := cursor + name
+		switch {
+		case i == m.treeCursor:
+			sb.WriteString(lipgloss.NewStyle().Foreground(TuiBg).Background(TuiAccentDeep).Bold(true).Render(line) + "\n")
+		case entry.IsDir():
+			sb.WriteString(lipgloss.NewStyle().Foreground(TuiAccent).Render(line) + "\n")
+		default:
+			sb.WriteString(lipgloss.NewStyle().Foreground(TuiText).Render(line) + "\n")
 		}
 	}
-	m.perusalVp.SetContent(sb.String())
+	if len(m.treeEntries) == 0 {
+		sb.WriteString(subtleStyle.Render("(empty directory)"))
+	}
+	m.perusalVp.SetContent(strings.TrimRight(sb.String(), "\n"))
 }
 
 func (m *model) updateSuggestions(val string) {
@@ -239,6 +266,7 @@ func (m *model) applySuggestion() (tea.Model, tea.Cmd) {
 		m.textarea.SetValue(fullCmd)
 		m.textarea.SetCursor(len(m.textarea.Value()))
 		m.suggestions = nil
+		m.applyLayout()
 		return m.handleSlashCommand(fullCmd)
 	}
 
@@ -265,6 +293,7 @@ func (m *model) applySuggestion() (tea.Model, tea.Cmd) {
 
 	m.textarea.SetCursor(len(m.textarea.Value()))
 	m.suggestions = nil
+	m.applyLayout()
 
 	currentVal := strings.TrimSpace(m.textarea.Value())
 	parts := strings.Fields(currentVal)
@@ -309,6 +338,9 @@ func (m *model) applySuggestion() (tea.Model, tea.Cmd) {
 }
 
 func (m *model) processRequest(content string) tea.Cmd {
+	m.machineLog = nil
+	m.lastStatus = StatusEvent{}
+	m.agentState = brain.AgentState{Active: true, Phase: "queued"}
 	return func() tea.Msg {
 		ctx := context.Background()
 		req := brain.Request{
@@ -603,39 +635,4 @@ func (m *model) saveState() {
 	data, _ := json.Marshal(state)
 	_ = m.brain.StoreState(sessionID, data)
 	_ = m.brain.StoreState("app:last_active_session", sessionID)
-}
-
-func (m *model) updateFocusScores() {
-	now := time.Now()
-	dt := now.Sub(m.lastFocusUpdate).Minutes()
-	m.lastFocusUpdate = now
-
-	// 1. Apply Decay
-	for path, score := range m.focusScores {
-		newScore := score - (dt * 0.2) // Decay 0.2 units per minute
-		if newScore <= 0 {
-			delete(m.focusScores, path)
-		} else {
-			m.focusScores[path] = newScore
-		}
-	}
-
-	// 2. Scan textarea for # hints
-	val := m.textarea.Value()
-	words := strings.Fields(val)
-	for _, w := range words {
-		if strings.HasPrefix(w, "#") {
-			path := strings.TrimPrefix(w, "#")
-			// Strip line ranges for the path itself
-			cleanPath := path
-			if idx := strings.Index(path, ":"); idx != -1 {
-				cleanPath = path[:idx]
-			}
-
-			// Validate if file exists before boosting
-			if _, err := os.Stat(cleanPath); err == nil {
-				m.focusScores[cleanPath] = 1.0 // Reset/Boost to max
-			}
-		}
-	}
 }
