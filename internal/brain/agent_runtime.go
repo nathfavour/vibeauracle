@@ -277,6 +277,22 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 	var fullResponse strings.Builder
 	var fullReasoning strings.Builder
 
+	emitState := func(phase string, active bool, stopped string) {
+		if b.OnAgentState == nil {
+			return
+		}
+		b.OnAgentState(AgentState{
+			Active:        active,
+			Phase:         phase,
+			Turn:          state.turns,
+			ToolCalls:     state.toolCalls,
+			ToolErrors:    state.toolErrors,
+			FilesChanged:  sortedFileList(state.touchedFiles),
+			StoppedReason: stopped,
+			Usage:         state.totalUsage,
+		})
+	}
+
 	finalize := func(stopReason string) Response {
 		finalContent := fullResponse.String()
 		if stopReason != "" {
@@ -328,6 +344,11 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 		if stopReason != "" {
 			doctor.Send("brain", "warning", "Agent stopped", map[string]any{"reason": stopReason, "turns": state.turns})
 		}
+		phase := "done"
+		if stopReason != "" {
+			phase = "stopped"
+		}
+		emitState(phase, false, stopReason)
 		return Response{
 			Content:   finalContent,
 			Reasoning: fullReasoning.String(),
@@ -342,6 +363,8 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 		if limits.MaxTotalTokens > 0 && usageTokenCount(state.totalUsage) >= limits.MaxTotalTokens {
 			return finalize(fmt.Sprintf("token budget reached (%d)", limits.MaxTotalTokens)), nil
 		}
+		state.turns = turn
+		emitState("thinking", true, "")
 		if !p.silent {
 			if limits.MaxTurns > 0 {
 				tooling.ReportStatus("🔄", "loop", fmt.Sprintf("Turn %d/%d: Thinking...", turn, limits.MaxTurns))
@@ -357,10 +380,10 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 				tooling.ReportStatus("❌", "error", fmt.Sprintf("Model error: %v", err))
 			}
 			doctor.Send("brain", "error", "Generation failed", map[string]any{"error": err.Error(), "turn": turn})
+			emitState("error", false, err.Error())
 			return Response{}, fmt.Errorf("generating response: %w", err)
 		}
 
-		state.turns = turn
 		usage := gen.Usage
 		if usage.TotalTokens == 0 {
 			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
@@ -439,14 +462,17 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			state.addEntry(turn, "error", "Tool call JSON error: "+perr)
 		}
 
+		emitState("executing", true, "")
 		outcomes, interventionErr := b.executeParsedCalls(ctx, parsed.Calls, p.intent, p.silent, limits)
 		if interventionErr != nil {
 			if !p.silent {
 				tooling.ReportStatus("⚠️", "intervention", "User approval required")
 			}
+			emitState("awaiting", false, "intervention required")
 			return Response{}, interventionErr
 		}
 		if ctx.Err() != nil {
+			emitState("canceled", false, ctx.Err().Error())
 			return Response{}, ctx.Err()
 		}
 
@@ -505,6 +531,7 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 		if b.memory != nil {
 			_ = b.memory.Store(fmt.Sprintf("%s_step_%d", p.req.ID, turn), stepObs.String())
 		}
+		emitState("observing", true, "")
 		if repeatHalt {
 			return finalize("repeated identical tool calls without progress"), nil
 		}

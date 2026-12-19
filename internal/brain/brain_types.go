@@ -48,6 +48,18 @@ func (r Response) GetReasoning() string {
 	return r.Reasoning
 }
 
+// AgentState is a snapshot of the inner agent machine for UI adapters.
+type AgentState struct {
+	Active        bool
+	Phase         string
+	Turn          int
+	ToolCalls     int
+	ToolErrors    int
+	FilesChanged  []string
+	StoppedReason string
+	Usage         model.Usage
+}
+
 // Brain is the cognitive orchestrator
 type Brain struct {
 	model           *model.Model
@@ -79,6 +91,7 @@ type Brain struct {
 	OnStreamDelta     func(delta string)
 	OnStreamDone      func(full string)
 	OnUsage           func(usage model.Usage)
+	OnAgentState      func(state AgentState)
 	OnFilesystemEvent func(event watcher.Event)
 }
 

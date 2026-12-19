@@ -252,6 +252,41 @@ func TestRunAgentTurnAndTokenBudgets(t *testing.T) {
 	}
 }
 
+func TestRunAgentEmitsMachineState(t *testing.T) {
+	b := runtimeTestBrain(probeTool(func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
+		return &tooling.ToolResult{Content: "ok", Status: "success", Artifacts: []string{"out.txt"}}, nil
+	}))
+	var states []AgentState
+	b.OnAgentState = func(s AgentState) {
+		states = append(states, s)
+	}
+	p := &scriptedProvider{responses: []model.GeneratedResponse{
+		{Content: `{"tool":"probe","parameters":{"value":"x"}}`},
+	}}
+	p.fallback = "Done."
+
+	runScripted(t, b, p, "base")
+	if len(states) < 4 {
+		t.Fatalf("expected runtime state emissions, got %d", len(states))
+	}
+	if !states[0].Active || states[0].Phase != "thinking" || states[0].Turn != 1 {
+		t.Fatalf("first state = %+v", states[0])
+	}
+	sawTool := false
+	for _, s := range states {
+		if s.ToolCalls == 1 && len(s.FilesChanged) == 1 && s.FilesChanged[0] == "out.txt" {
+			sawTool = true
+		}
+	}
+	if !sawTool {
+		t.Fatalf("missing tool/file state in %+v", states)
+	}
+	last := states[len(states)-1]
+	if last.Active || last.Phase != "done" || last.Turn != 2 || last.ToolCalls != 1 {
+		t.Fatalf("last state = %+v", last)
+	}
+}
+
 func TestRunAgentToolTimeout(t *testing.T) {
 	b := runtimeTestBrain(probeTool(func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
 		<-ctx.Done()
