@@ -306,19 +306,7 @@ func (b *Brain) Process(ctx context.Context, reqObj interface{}) (interface{}, e
 		tooling.ReportStatus("🧠", "memory", "Analyzing conversation context...")
 	}
 
-	recentHistory := ""
-	if len(session.Threads) > 0 {
-		var hb strings.Builder
-		hb.WriteString("\nRECENT CONVERSATION HISTORY:\n")
-		start := 0
-		if len(session.Threads) > 5 {
-			start = len(session.Threads) - 5
-		}
-		for _, t := range session.Threads[start:] {
-			hb.WriteString(fmt.Sprintf("User: %s\nAssistant: %s\n", t.Prompt, t.Response))
-		}
-		recentHistory = hb.String()
-	}
+	recentHistory := renderRecentHistory(session.Threads, 5, 6000, 500, 1500)
 
 	augmentedPrompt := ""
 	var recs []prompt.Recommendation

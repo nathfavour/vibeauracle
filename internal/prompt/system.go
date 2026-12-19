@@ -7,10 +7,25 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nathfavour/vibeauracle/sys"
+)
+
+const (
+	maxProjectInstructionsChars = 4000
+	maxProjectRulesChars        = 3000
+	maxRecallChars              = 1500
+	maxHistoryChars             = 6000
+	maxRepoMetaChars            = 800
+	maxDeepKnowledgeChars       = 1500
+	repoMetaTTL                 = 10 * time.Minute
+	repoMetaTimeout             = 3 * time.Second
+	perceiveCheckInterval       = 30 * time.Second
 )
 
 // System is the modular prompt engine: classify → layer instructions → build prompt → parse response.
@@ -24,6 +39,13 @@ type System struct {
 	recoUsed int
 	// Offline project context (languages, markers) injected into prompts.
 	projectContext string
+
+	metaMu      sync.Mutex
+	repoMetaKey string
+	repoMeta    string
+	repoMetaAt  time.Time
+	perceiveMu  sync.Mutex
+	perceiveAt  time.Time
 }
 
 func New(cfg *sys.Config, memory Memory, recommender Recommender, model Model) *System {
@@ -72,7 +94,7 @@ func (s *System) Build(ctx context.Context, userText string, snapshot sys.Snapsh
 	if s.cfg != nil && s.cfg.Prompt.LearningEnabled && s.memory != nil {
 		snips, _ := s.memory.Recall(ctx, userText, snapshot.WorkingDir)
 		if len(snips) > 0 {
-			recall = strings.Join(snips, "\n")
+			recall = clipRunes(strings.Join(snips, "\n"), maxRecallChars)
 		}
 	}
 
@@ -123,9 +145,12 @@ func (s *System) layers(intent Intent, wd string) []string {
 
 	// Project-native layer: discover instructions and repo identity.
 	if wd != "" {
-		projectContext := s.discoverProjectInstructions(wd)
-		projectRules := s.memory.DiscoverProjectRules(wd)
-		repoMeta := s.getRepoMetadata()
+		projectContext := clipRunes(s.discoverProjectInstructions(wd), maxProjectInstructionsChars)
+		projectRules := ""
+		if s.memory != nil {
+			projectRules = clipRunes(s.memory.DiscoverProjectRules(wd), maxProjectRulesChars)
+		}
+		repoMeta := s.getRepoMetadata(wd)
 
 		// Inject Deep Project Knowledge from DB
 		var deepKnowledge string
@@ -133,17 +158,22 @@ func (s *System) layers(intent Intent, wd string) []string {
 			if knowledge, err := s.memory.GetProjectKnowledge(wd); err == nil && knowledge != nil {
 				var b strings.Builder
 				b.WriteString("PROJECT ARCHITECTURE (Logical):\n")
-				for k, v := range knowledge.LogicalMap {
-					b.WriteString(fmt.Sprintf("- %s: %s\n", k, v))
+				keys := make([]string, 0, len(knowledge.LogicalMap))
+				for k := range knowledge.LogicalMap {
+					keys = append(keys, k)
 				}
-				deepKnowledge = b.String()
+				sort.Strings(keys)
+				for _, k := range keys {
+					b.WriteString(fmt.Sprintf("- %s: %s\n", k, knowledge.LogicalMap[k]))
+				}
+				deepKnowledge = clipRunes(b.String(), maxDeepKnowledgeChars)
 			}
 		}
 
 		if projectContext != "" || projectRules != "" || repoMeta != "" || deepKnowledge != "" {
 			combined := ""
 			if repoMeta != "" {
-				combined += "REPOSITORY IDENTITY:\n" + repoMeta + "\n"
+				combined += "REPOSITORY IDENTITY:\n" + clipRunes(repoMeta, maxRepoMetaChars) + "\n"
 			}
 			if deepKnowledge != "" {
 				combined += deepKnowledge + "\n"
@@ -216,13 +246,13 @@ func (s *System) compose(intent Intent, layers []string, recall string, snapshot
 
 	if strings.TrimSpace(history) != "" {
 		b.WriteString("\n")
-		b.WriteString(history)
+		b.WriteString(clipRunes(history, maxHistoryChars))
 		b.WriteString("\n")
 	}
 
 	if strings.TrimSpace(recall) != "" {
 		b.WriteString("\nLEARNING/RECALL (local):\n")
-		b.WriteString(recall)
+		b.WriteString(clipRunes(recall, maxRecallChars))
 		b.WriteString("\n")
 	}
 
@@ -310,31 +340,54 @@ func (s *System) discoverProjectInstructions(wd string) string {
 	return sb.String()
 }
 
-// getRepoMetadata tries multiple SCM providers to get repository context.
-// It gracefully returns empty if none are available (e.g., user only has OpenAI API).
-func (s *System) getRepoMetadata() string {
+// getRepoMetadata returns cached repository context for wd. The cache avoids
+// spawning gh/glab/git subprocesses (and network calls) on every prompt.
+func (s *System) getRepoMetadata(wd string) string {
+	s.metaMu.Lock()
+	if s.repoMetaKey == wd && !s.repoMetaAt.IsZero() && time.Since(s.repoMetaAt) < repoMetaTTL {
+		cached := s.repoMeta
+		s.metaMu.Unlock()
+		return cached
+	}
+	s.metaMu.Unlock()
+
+	meta := fetchRepoMetadata(wd)
+
+	s.metaMu.Lock()
+	s.repoMetaKey = wd
+	s.repoMeta = meta
+	s.repoMetaAt = time.Now()
+	s.metaMu.Unlock()
+	return meta
+}
+
+func fetchRepoMetadata(wd string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), repoMetaTimeout)
+	defer cancel()
+	run := func(name string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		if wd != "" {
+			cmd.Dir = wd
+		}
+		return cmd.Output()
+	}
+
 	// Try GitHub CLI first (most common)
 	if _, err := exec.LookPath("gh"); err == nil {
-		cmd := exec.Command("gh", "repo", "view", "--json", "name,owner,description,stargazerCount,primaryLanguage,licenseInfo,url")
-		out, err := cmd.Output()
-		if err == nil && len(out) > 0 {
+		if out, err := run("gh", "repo", "view", "--json", "name,owner,description,stargazerCount,primaryLanguage,licenseInfo,url"); err == nil && len(out) > 0 {
 			return string(out)
 		}
 	}
 
 	// Try GitLab CLI (glab) as fallback
 	if _, err := exec.LookPath("glab"); err == nil {
-		cmd := exec.Command("glab", "repo", "view", "-F", "json")
-		out, err := cmd.Output()
-		if err == nil && len(out) > 0 {
+		if out, err := run("glab", "repo", "view", "-F", "json"); err == nil && len(out) > 0 {
 			return string(out)
 		}
 	}
 
 	// Fallback: Basic git remote info (works everywhere)
-	cmd := exec.Command("git", "remote", "get-url", "origin")
-	out, err := cmd.Output()
-	if err == nil && len(out) > 0 {
+	if out, err := run("git", "remote", "get-url", "origin"); err == nil && len(out) > 0 {
 		return fmt.Sprintf(`{"url": "%s"}`, strings.TrimSpace(string(out)))
 	}
 
@@ -346,6 +399,21 @@ func (s *System) perceiveProject(ctx context.Context, wd string) {
 	if s.memory == nil || s.recommender == nil {
 		return
 	}
+	// Background indexing calls a model and embeddings. Never spend a remote
+	// BYOK/OpenRouter budget on this; keep it local (Ollama or empty default).
+	if s.cfg != nil {
+		provider := strings.ToLower(strings.TrimSpace(s.cfg.Model.Provider))
+		if provider != "" && provider != "ollama" {
+			return
+		}
+	}
+	s.perceiveMu.Lock()
+	if !s.perceiveAt.IsZero() && time.Since(s.perceiveAt) < perceiveCheckInterval {
+		s.perceiveMu.Unlock()
+		return
+	}
+	s.perceiveAt = time.Now()
+	s.perceiveMu.Unlock()
 
 	// 1. Check Git SOT (Source of Truth)
 	currentSHA := s.getGitSHA(wd)
@@ -431,4 +499,15 @@ func (s *System) getGitSHA(path string) string {
 		return "no-git"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// clipRunes bounds a prompt section so one large file or memory row cannot
+// flood the context window and inflate per-turn token cost.
+func clipRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if max <= 0 || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:max]) + "\n...[truncated]"
 }

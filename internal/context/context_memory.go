@@ -163,16 +163,19 @@ func (m *Memory) DiscoverProjectRules(rootPath string) string {
 	return strings.Join(rules, "\n\n")
 }
 
-// Recall retrieves relevant snippets from window, DB, and Vector DB.
+// Recall retrieves relevant snippets from the vector index and DB memory.
+// The rolling window is intentionally omitted: recent conversation history is
+// already included separately, so re-sending it would duplicate prompt tokens.
 func (m *Memory) Recall(ctx context.Context, query string, rootPath string) ([]string, error) {
+	const (
+		maxDocs      = 3
+		maxDocRunes  = 500
+		maxHistory   = 3
+		maxHistRunes = 300
+	)
 	var results []string
 
-	if m.Window != nil {
-		results = append(results, "--- Current Context Window ---")
-		results = append(results, m.Window.GetContext())
-	}
-
-	if m.vdb != nil && m.embedder != nil {
+	if strings.TrimSpace(query) != "" && m.vdb != nil && m.embedder != nil {
 		colName := "project_" + filepath.Base(rootPath)
 
 		embeddingFunc := func(ctx context.Context, text string) ([]float32, error) {
@@ -185,31 +188,47 @@ func (m *Memory) Recall(ctx context.Context, query string, rootPath string) ([]s
 
 		col, err := m.vdb.GetOrCreateCollection(colName, nil, embeddingFunc)
 		if err == nil {
-			queryRes, err := col.Query(ctx, query, 3, nil, nil)
+			queryRes, err := col.Query(ctx, query, maxDocs, nil, nil)
 			if err == nil && len(queryRes) > 0 {
 				results = append(results, "--- Semantic Project Knowledge ---")
 				for _, res := range queryRes {
-					results = append(results, fmt.Sprintf("[File: %s]\n%s", res.Metadata["path"], res.Content))
+					results = append(results, fmt.Sprintf("[File: %s]\n%s", res.Metadata["path"], clipRunes(res.Content, maxDocRunes)))
 				}
 			}
 		}
 	}
 
-	if m.db != nil {
-		rows, err := m.db.Query("SELECT value FROM memory WHERE value LIKE ? LIMIT 3", "%"+query+"%")
+	if strings.TrimSpace(query) != "" && m.db != nil {
+		rows, err := m.db.Query("SELECT value FROM memory WHERE value LIKE ? LIMIT ?", "%"+query+"%", maxHistory)
 		if err == nil {
-			defer rows.Close()
-			results = append(results, "--- Historical Snippets ---")
+			var snippets []string
 			for rows.Next() {
 				var s string
-				if err := rows.Scan(&s); err == nil {
-					results = append(results, s)
+				if err := rows.Scan(&s); err == nil && strings.TrimSpace(s) != "" {
+					snippets = append(snippets, clipRunes(s, maxHistRunes))
 				}
+			}
+			rows.Close()
+			if len(snippets) > 0 {
+				results = append(results, "--- Historical Snippets ---")
+				results = append(results, snippets...)
 			}
 		}
 	}
 
 	return results, nil
+}
+
+func clipRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if max <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "...[truncated]"
 }
 
 // SaveState persists arbitrary application state (JSON)

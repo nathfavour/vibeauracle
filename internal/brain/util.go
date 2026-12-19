@@ -1,8 +1,11 @@
 package brain
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/nathfavour/vibeauracle/tooling"
 )
 
 // ShortenModelName cleans up long model identifiers for UI display.
@@ -66,6 +69,42 @@ func ShortenModelName(name string) string {
 // CleanResponse removes thinking blocks and tool calls from the response text.
 func CleanResponse(raw string) string {
 	return CleanResponseWithParsed(raw, ParseToolCalls(raw))
+}
+
+// renderRecentHistory renders the newest conversation threads within strict
+// character limits so long sessions cannot inflate every request's prompt.
+func renderRecentHistory(threads []*tooling.Thread, maxThreads, maxChars, maxPromptChars, maxResponseChars int) string {
+	if len(threads) == 0 || maxThreads <= 0 {
+		return ""
+	}
+	type entry struct {
+		text string
+	}
+	picked := make([]entry, 0, maxThreads)
+	used := 0
+	for i := len(threads) - 1; i >= 0 && len(picked) < maxThreads; i-- {
+		t := threads[i]
+		if t == nil {
+			continue
+		}
+		text := fmt.Sprintf("User: %s\nAssistant: %s\n",
+			truncateMiddleRunes(t.Prompt, maxPromptChars),
+			truncateMiddleRunes(t.Response, maxResponseChars))
+		if maxChars > 0 && len(picked) > 0 && used+len(text) > maxChars {
+			break
+		}
+		picked = append(picked, entry{text: text})
+		used += len(text)
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nRECENT CONVERSATION HISTORY:\n")
+	for i := len(picked) - 1; i >= 0; i-- {
+		b.WriteString(picked[i].text)
+	}
+	return b.String()
 }
 
 // ExtractReasoning extracts the content of <thought> blocks if they exist.
