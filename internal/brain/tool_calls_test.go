@@ -193,3 +193,20 @@ func TestAdd(t *testing.T) {
 		t.Fatalf("path = %v", args["path"])
 	}
 }
+
+func TestParseToolCalls_BareNamedFunctionSyntax(t *testing.T) {
+	raw := `sys_edit{"path": "main.go", "old": "a - b", "new": "a + b"}`
+	parsed := ParseToolCalls(raw)
+	if len(parsed.Errors) != 0 {
+		t.Fatalf("unexpected errors: %v", parsed.Errors)
+	}
+	if len(parsed.Calls) != 1 {
+		t.Fatalf("calls = %+v", parsed.Calls)
+	}
+	if parsed.Calls[0].Tool != "sys_edit" {
+		t.Fatalf("tool = %q", parsed.Calls[0].Tool)
+	}
+	if got := CleanResponseWithParsed(raw, parsed); got != "" {
+		t.Fatalf("cleaned = %q", got)
+	}
+}

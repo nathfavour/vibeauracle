@@ -35,6 +35,7 @@ var (
 	reEmptyToolTag   = regexp.MustCompile(`(?is)</?(tool_call|tool-call|function_call)>\s*`)
 	reEmptyFence     = regexp.MustCompile("(?s)[ \\t]*```[a-zA-Z0-9_-]*[ \\t]*\\r?\\n[ \\t]*```[ \\t]*")
 	reSpecialTokens  = regexp.MustCompile(`<\|(?:im_start|im_end|endoftext|eot_id|start_header_id|end_header_id|end)\|>|</s>`)
+	reBareNamedCall  = regexp.MustCompile(`\b((?:sys|fs|lang|shell|scm|mcp|vibe)_[a-z0-9_]+|tester)\s*(\(?)\s*\{`)
 )
 
 // ParseToolCalls extracts tool calls from model output in several common shapes:
@@ -46,15 +47,79 @@ func ParseToolCalls(input string) toolParseResult {
 
 	fenceResult, covered := parseFencedToolCalls(masked)
 	bareResult := parseBareToolCalls(masked, covered)
+	namedResult := parseBareNamedToolCalls(masked, append(append([]textSpan{}, fenceResult.spans...), bareResult.spans...))
 
 	var out toolParseResult
 	out.Calls = append(out.Calls, fenceResult.Calls...)
 	out.Calls = append(out.Calls, bareResult.Calls...)
+	out.Calls = append(out.Calls, namedResult.Calls...)
 	out.Errors = append(out.Errors, fenceResult.Errors...)
 	out.Errors = append(out.Errors, bareResult.Errors...)
+	out.Errors = append(out.Errors, namedResult.Errors...)
 	out.spans = append(out.spans, fenceResult.spans...)
 	out.spans = append(out.spans, bareResult.spans...)
+	out.spans = append(out.spans, namedResult.spans...)
 	return out
+}
+
+// parseBareNamedToolCalls handles weak-model function syntax like
+// sys_edit{"path":"a.go","old":"x","new":"y"} or sys_read_file({"path":"a.go"}).
+func parseBareNamedToolCalls(s string, covered []textSpan) toolParseResult {
+	var res toolParseResult
+	overlaps := func(start, end int) bool {
+		for _, c := range covered {
+			if start < c.end && end > c.start {
+				return true
+			}
+		}
+		return false
+	}
+	matches := reBareNamedCall.FindAllStringSubmatchIndex(s, -1)
+	for _, m := range matches {
+		start := m[0]
+		name := s[m[2]:m[3]]
+		hasParen := m[4] < m[5]
+		brace := m[1] - 1
+		end, ok := findJSONValueEnd(s, brace)
+		if !ok {
+			continue
+		}
+		if hasParen {
+			j := end
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n') {
+				j++
+			}
+			if j < len(s) && s[j] == ')' {
+				end = j + 1
+			}
+		}
+		if overlaps(start, end) {
+			continue
+		}
+		val, err := decodeJSONLoose(s[brace:end])
+		if err != nil {
+			continue
+		}
+		args, ok := val.(map[string]any)
+		if !ok {
+			continue
+		}
+		calls, errs := buildToolCall(name, args)
+		if len(calls) == 0 && len(errs) == 0 {
+			continue
+		}
+		span := textSpan{start: start, end: end}
+		for i := range calls {
+			calls[i].Start = span.start
+			calls[i].End = span.end
+		}
+		res.Calls = append(res.Calls, calls...)
+		res.Errors = append(res.Errors, errs...)
+		if len(calls) > 0 {
+			res.spans = append(res.spans, span)
+		}
+	}
+	return res
 }
 
 func maskReasoningBlocks(s string) string {

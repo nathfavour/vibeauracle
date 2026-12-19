@@ -219,7 +219,7 @@ func (s *System) layers(intent Intent, wd string) []string {
 const ToolProtocolInstructions = `TOOL PROTOCOL:
 - Calls: {"tool":"name","parameters":{...}} or array; flat/fenced/<tool_call> ok.
 - Continue after results; finish with plain text (no JSON).
-- Existing files: sys_edit {path,old,new} (exact unique old); multi-hunk: sys_patch; new/rewrite: sys_write_file.
+- Edit: sys_edit {path,old,new} (exact unique old); multi-hunk: sys_patch; new/rewrite: sys_write_file. Ex: {"tool":"sys_edit","parameters":{"path":"a.go","old":"a-b","new":"a+b"}}
 - Read minimal lines; batch calls; skip redundant calls. Run tester once after edits; when it passes, stop tools and summarize.
 - Never repeat a failed/identical call; fix args/approach. No git commits unless asked.
 - More tools: sys_tool_wand {action:"search",query:"..."}.`
