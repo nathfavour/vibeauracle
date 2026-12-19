@@ -26,11 +26,16 @@ func TestSystemProviderIncludesNativeLanguageTools(t *testing.T) {
 
 type stubTool struct {
 	name   string
+	desc   string
 	params json.RawMessage
 }
 
 func (s stubTool) Metadata() ToolMetadata {
-	return ToolMetadata{Name: s.name, Description: "stub", Parameters: s.params}
+	desc := s.desc
+	if desc == "" {
+		desc = "stub"
+	}
+	return ToolMetadata{Name: s.name, Description: desc, Parameters: s.params}
 }
 func (s stubTool) Execute(ctx context.Context, args json.RawMessage) (*ToolResult, error) {
 	return &ToolResult{Status: "success"}, nil

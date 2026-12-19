@@ -27,6 +27,14 @@ func TestCompactPromptDefinitions(t *testing.T) {
 	if strings.Contains(got, "long description") && len(got) > 300 {
 		t.Fatalf("compact definition unexpectedly verbose: %q", got)
 	}
+
+	longDesc := strings.Repeat("word ", 60)
+	r.Register(stubTool{name: "verbose", desc: longDesc})
+	got = r.GetCompactPromptDefinitions([]string{"verbose"})
+	line := strings.TrimSpace(got)
+	if n := len([]rune(line)); n > 140 {
+		t.Fatalf("description not clipped: %d runes: %q", n, line)
+	}
 }
 
 func TestShellExecUsesShellSemantics(t *testing.T) {
