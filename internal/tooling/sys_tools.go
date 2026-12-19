@@ -34,7 +34,7 @@ func NewReadFileTool(f sys.FS) *ReadFileTool {
 func (t *ReadFileTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_read_file",
-		Description: "Read file content (optional line range).",
+		Description: "read file lines",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},
@@ -108,7 +108,7 @@ func NewWriteFileTool(f sys.FS) *WriteFileTool {
 func (t *WriteFileTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_write_file",
-		Description: "Create or overwrite a file.",
+		Description: "write file",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},
@@ -156,7 +156,7 @@ type ShellExecTool struct{}
 func (t *ShellExecTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_shell_exec",
-		Description: "Run a shell command (pipes/redirects supported).",
+		Description: "run shell cmd",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleEngineer},
@@ -230,7 +230,7 @@ func NewSystemInfoTool(m *sys.Monitor) *SystemInfoTool {
 func (t *SystemInfoTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_info",
-		Description: "Get current CPU/memory usage.",
+		Description: "system cpu/mem",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleAll},

@@ -28,7 +28,7 @@ type LangOutlineTool struct{}
 func (t *LangOutlineTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "lang_outline",
-		Description: "Offline symbols/outline for Go/TS/JS/Rust.",
+		Description: "offline symbols Go/TS/JS/Rust",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleArchitect, RoleResearcher},
@@ -174,7 +174,7 @@ type LangCheckTool struct{}
 func (t *LangCheckTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "lang_check",
-		Description: "Offline syntax diagnostics for Go/TS/JS/Rust.",
+		Description: "offline diagnostics Go/TS/JS/Rust",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleQA},

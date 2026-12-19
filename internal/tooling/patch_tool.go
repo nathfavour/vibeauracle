@@ -23,7 +23,7 @@ func NewPatchTool(f sys.FS) *PatchTool {
 func (t *PatchTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_patch",
-		Description: "Apply a unified diff to an existing file.",
+		Description: "apply unified diff",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},

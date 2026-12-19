@@ -138,7 +138,7 @@ func (s *System) layers(intent Intent, wd string) []string {
 	layers := []string{}
 
 	// Base system layer: keep it short and action-first.
-	layers = append(layers, "You are Auracle, a terse coding agent. Use tools directly; make the smallest correct change; never echo instructions or context.")
+	layers = append(layers, "Auracle: terse coding agent. Use tools directly; smallest correct change; never echo context.")
 
 	// Project-native layer: discover instructions and repo identity.
 	if wd != "" {
@@ -197,18 +197,18 @@ func (s *System) layers(intent Intent, wd string) []string {
 	case IntentAsk:
 		layers = append(layers, "Mode: answer briefly; no tools.")
 	case IntentPlan:
-		layers = append(layers, "Mode: plan minimal steps; inspect only as needed.")
+		layers = append(layers, "Mode: plan minimal steps.")
 	case IntentCRUD:
-		layers = append(layers, "Mode: execute end-to-end with sys_edit; verify once when practical; then summarize.")
+		layers = append(layers, "Mode: edit via sys_edit; verify once; summarize.")
 	case IntentAuracle:
-		layers = append(layers, "Mode: autonomous loop until complete; take the highest-leverage next action and verify.")
+		layers = append(layers, "Mode: autonomous until done; verify.")
 		layers = append(layers, AURACLE_SYSTEM_PROMPT)
 	case IntentVibe:
-		layers = append(layers, "Mode: external agent backend; raw technical output only.")
+		layers = append(layers, "Mode: external backend; raw technical output.")
 	case IntentChat:
-		layers = append(layers, "Mode: concise conversation.")
+		layers = append(layers, "Mode: concise.")
 	default:
-		layers = append(layers, "Mode: execute the requested task.")
+		layers = append(layers, "Mode: execute task.")
 	}
 
 	return layers
@@ -217,12 +217,10 @@ func (s *System) layers(intent Intent, wd string) []string {
 // ToolProtocolInstructions is the compact tool-use contract shared by the
 // prompt system and fallback prompt builder.
 const ToolProtocolInstructions = `TOOL PROTOCOL:
-- Calls: {"tool":"name","parameters":{...}} or array; flat/fenced/<tool_call> ok.
-- Continue after results; finish with plain text (no JSON).
-- Edit: sys_edit {path,old,new} (exact unique old); multi-hunk: sys_patch; new/rewrite: sys_write_file. Ex: {"tool":"sys_edit","parameters":{"path":"a.go","old":"a-b","new":"a+b"}}
-- Read minimal lines; batch ≤8 calls; skip redundant calls. Run tester once after edits; when it passes, stop tools and summarize.
-- Never repeat a failed/identical call; fix args/approach. No git commits unless asked.
-- More tools: sys_tool_wand {action:"search",query:"..."}.`
+- Call: {"tool":"name","parameters":{...}} (or array); finish in plain text, no JSON. Ex: {"tool":"sys_edit","parameters":{"path":"a.go","old":"a-b","new":"a+b"}}
+- Existing files: sys_edit unique old; multi-hunk: sys_patch; new/rewrite: sys_write_file.
+- Read minimal lines; batch <=8 calls; skip redundant. Run tester once after edits; when it passes, stop tools and summarize.
+- Never repeat a failed/identical call. No git commits unless asked. Discover: sys_tool_wand {action:"search",query}.`
 
 func (s *System) compose(intent Intent, layers []string, recall string, snapshot sys.Snapshot, toolDefs string, userText string, history string) string {
 	b := strings.Builder{}

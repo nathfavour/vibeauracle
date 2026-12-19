@@ -20,7 +20,7 @@ func NewToolDiscoveryTool(r *Registry) *ToolDiscoveryTool {
 func (t *ToolDiscoveryTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_tool_wand",
-		Description: "Search/list tools or request a feature.",
+		Description: "find/list tools",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleAll},
