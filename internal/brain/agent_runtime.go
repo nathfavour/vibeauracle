@@ -17,7 +17,7 @@ import (
 
 const (
 	defaultContextBudget       = 16000
-	defaultMaxObservationChars = 6000
+	defaultMaxObservationChars = 4000
 	defaultMaxConsecutiveErrs  = 8
 	defaultMaxRepeats          = 3
 	defaultToolTimeoutSeconds  = 120

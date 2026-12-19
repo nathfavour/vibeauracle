@@ -42,8 +42,8 @@ func TestConfigManager(t *testing.T) {
 	if cfg.Model.MaxTokens != 4096 {
 		t.Errorf("got max_tokens %d, want 4096", cfg.Model.MaxTokens)
 	}
-	if cfg.Agent.ContextBudget != 16000 || cfg.Agent.MaxObservationChars != 6000 {
-		t.Errorf("got budgets context=%d observation=%d, want 16000/6000", cfg.Agent.ContextBudget, cfg.Agent.MaxObservationChars)
+	if cfg.Agent.ContextBudget != 16000 || cfg.Agent.MaxObservationChars != 4000 {
+		t.Errorf("got budgets context=%d observation=%d, want 16000/4000", cfg.Agent.ContextBudget, cfg.Agent.MaxObservationChars)
 	}
 
 	// Verify file existence

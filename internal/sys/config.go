@@ -110,7 +110,7 @@ func NewConfigManager() (*ConfigManager, error) {
 	v.SetDefault("agent.mode", "auracle")
 	v.SetDefault("agent.max_turns", 0)
 	v.SetDefault("agent.context_budget", 16000)
-	v.SetDefault("agent.max_observation_chars", 6000)
+	v.SetDefault("agent.max_observation_chars", 4000)
 	v.SetDefault("agent.max_consecutive_errors", 8)
 	v.SetDefault("agent.max_repeats", 3)
 	v.SetDefault("agent.tool_timeout_seconds", 120)

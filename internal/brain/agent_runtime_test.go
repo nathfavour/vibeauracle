@@ -102,7 +102,7 @@ func runScripted(t *testing.T, b *Brain, p *scriptedProvider, base string) Respo
 func TestDefaultAgentLimits(t *testing.T) {
 	b := &Brain{config: &sys.Config{}}
 	limits := b.agentLimits()
-	if limits.ContextBudget != 16000 || limits.MaxObservationChars != 6000 {
+	if limits.ContextBudget != 16000 || limits.MaxObservationChars != 4000 {
 		t.Fatalf("unexpected default budgets: context=%d observation=%d", limits.ContextBudget, limits.MaxObservationChars)
 	}
 }
