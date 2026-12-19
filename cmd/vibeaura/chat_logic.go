@@ -67,6 +67,14 @@ func (m *model) openFile(path string) {
 	}
 }
 
+func (m *model) closeFile() {
+	parent := filepath.Dir(m.currentPath)
+	m.editArea.Blur()
+	m.currentPath = parent
+	m.treeCursor = 0
+	m.loadTree(parent)
+}
+
 func (m *model) updatePerusalContent() {
 	if m.isFileOpen {
 		width := m.perusalVp.Width

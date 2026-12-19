@@ -159,12 +159,11 @@ func (m *model) applyLayout() {
 		}
 		m.perusalVp.Width = sideContent
 		m.perusalVp.Height = viewportHeight
-		m.editArea.SetWidth(sideContent)
 	} else {
 		m.perusalVp.Width = 30
 		m.perusalVp.Height = viewportHeight
-		m.editArea.SetWidth(30)
 	}
+	m.editArea.SetWidth(viewportWidth)
 	m.editArea.SetHeight(viewportHeight)
 	composerWidth := m.width - 4
 	if composerWidth < 12 {
@@ -261,6 +260,8 @@ func (m *model) renderHeader() string {
 func (m *model) renderFooter() string {
 	var left string
 	switch {
+	case m.focus == focusEdit:
+		left = tuiBadge("EDIT", TuiBg, TuiWarning) + " " + subtleStyle.Render(filepath.Base(m.currentPath)+" · ctrl+s save · esc cancel")
 	case m.isAuracleMode:
 		left = auracleStyle.Render(" auracle ") + " " + subtleStyle.Render("autonomous run · ctrl+y stop")
 	case m.isRecording:
@@ -496,6 +497,13 @@ func (m *model) renderStreamBlock(content string) string {
 		messageBodyStyle(TuiAssistant).Render(body)
 }
 
+func (m *model) panelBody() string {
+	if m.focus == focusEdit {
+		return m.editArea.View()
+	}
+	return m.viewport.View()
+}
+
 func (m *model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
@@ -505,10 +513,10 @@ func (m *model) View() string {
 	chatPanelWidth := m.viewport.Width + 4
 	mainHeight := m.viewport.Height + 2
 
-	chatPanel := tuiPanelStyle(m.focus == focusConvo).
+	chatPanel := tuiPanelStyle(m.focus == focusConvo || m.focus == focusEdit).
 		Width(chatPanelWidth - 2).
 		Height(mainHeight - 2).
-		Render(m.viewport.View())
+		Render(m.panelBody())
 
 	mainContent := chatPanel
 	if sidebarWidth := m.width - chatPanelWidth; sidebarWidth >= 24 && m.showTree {

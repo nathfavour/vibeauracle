@@ -39,8 +39,22 @@ func initialModel(b *brain.Brain) *model {
 	ea := textarea.New()
 	ea.Placeholder = "Edit file... (Esc to cancel, Ctrl+S to save)"
 	ea.ShowLineNumbers = true
+	ea.Prompt = ""
 	ea.SetWidth(60)
 	ea.SetHeight(20)
+	styleEditor := func(st textarea.Style) textarea.Style {
+		st.Base = lipgloss.NewStyle().Foreground(TuiText)
+		st.Text = lipgloss.NewStyle().Foreground(TuiText)
+		st.CursorLine = lipgloss.NewStyle().Background(TuiSurface)
+		st.CursorLineNumber = lipgloss.NewStyle().Foreground(TuiAccentDeep).Bold(true)
+		st.LineNumber = lipgloss.NewStyle().Foreground(TuiFaint)
+		st.Placeholder = lipgloss.NewStyle().Foreground(TuiMuted)
+		st.Prompt = lipgloss.NewStyle()
+		st.EndOfBuffer = lipgloss.NewStyle().Foreground(TuiFaint)
+		return st
+	}
+	ea.FocusedStyle = styleEditor(ea.FocusedStyle)
+	ea.BlurredStyle = styleEditor(ea.BlurredStyle)
 
 	vp := viewport.New(60, 15)
 	pvp := viewport.New(60, 15)
@@ -317,6 +331,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "esc" {
 			if m.focus == focusEdit {
 				m.focus = focusTree
+				m.editArea.Blur()
+				if m.currentPath != "" {
+					m.openFile(m.currentPath)
+				}
+				return m, nil
+			}
+			if m.focus == focusTree && m.isFileOpen {
+				m.closeFile()
 				return m, nil
 			}
 			m.focus = focusInput

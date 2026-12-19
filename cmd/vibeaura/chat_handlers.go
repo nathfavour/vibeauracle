@@ -204,11 +204,15 @@ func (m *model) handlePerusalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "up", "k":
 			m.perusalVp.LineUp(1)
-			return m, nil
 		case "down", "j":
 			m.perusalVp.LineDown(1)
-			return m, nil
+		case "i":
+			m.focus = focusEdit
+			m.editArea.Focus()
+		case "esc", "backspace":
+			m.closeFile()
 		}
+		return m, nil
 	}
 
 	switch msg.String() {
@@ -223,7 +227,7 @@ func (m *model) handlePerusalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.updatePerusalContent()
 		}
 	case "enter":
-		if len(m.treeEntries) == 0 {
+		if len(m.treeEntries) == 0 || m.treeCursor >= len(m.treeEntries) {
 			return m, nil
 		}
 		entry := m.treeEntries[m.treeCursor]
@@ -237,15 +241,10 @@ func (m *model) handlePerusalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "backspace":
 		parent := filepath.Dir(m.currentPath)
-		m.currentPath = parent
-		m.treeCursor = 0
-		m.loadTree(parent)
-	case ":":
-		// Quick command mode if needed, but for now just :i
-	case "i":
-		if m.isFileOpen {
-			m.focus = focusEdit
-			m.editArea.Focus()
+		if parent != m.currentPath {
+			m.currentPath = parent
+			m.treeCursor = 0
+			m.loadTree(parent)
 		}
 	}
 	return m, nil
@@ -254,8 +253,12 @@ func (m *model) handlePerusalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *model) handleEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+s" {
 		content := m.editArea.Value()
-		os.WriteFile(m.currentPath, []byte(content), 0644)
+		if err := os.WriteFile(m.currentPath, []byte(content), 0644); err != nil {
+			m.messages = append(m.messages, errorStyle.Render(" Save failed: "+err.Error()))
+			return m, m.asyncRender()
+		}
 		m.focus = focusTree
+		m.editArea.Blur()
 		m.openFile(m.currentPath) // Refresh view
 		return m, nil
 	}
