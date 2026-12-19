@@ -26,6 +26,7 @@ Keys:
   model.provider          AI provider (ollama, openrouter, byok)
   model.name              AI model name
   model.endpoint          AI provider endpoint
+  model.max_tokens        Max output tokens per response (0 = unlimited)
   agent.max_turns         Max agent turns (0 = unlimited)
   agent.context_budget    Agent prompt context budget in chars
   agent.max_observation_chars  Max chars per tool result
@@ -52,6 +53,7 @@ Keys:
 			printKeyValue("model.provider         ", cfg.Model.Provider)
 			printKeyValueHighlight("model.name             ", cfg.Model.Name)
 			printKeyValue("model.endpoint         ", cfg.Model.Endpoint)
+			printKeyValue("model.max_tokens       ", fmt.Sprintf("%d", cfg.Model.MaxTokens))
 			printKeyValue("agent.max_turns        ", fmt.Sprintf("%d", cfg.Agent.MaxTurns))
 			printKeyValue("agent.context_budget   ", fmt.Sprintf("%d", cfg.Agent.ContextBudget))
 			printKeyValue("agent.max_observation_chars", fmt.Sprintf("%d", cfg.Agent.MaxObservationChars))
@@ -81,6 +83,8 @@ Keys:
 				fmt.Println(cfg.Model.Name)
 			case "model.endpoint":
 				fmt.Println(cfg.Model.Endpoint)
+			case "model.max_tokens":
+				fmt.Println(cfg.Model.MaxTokens)
 			case "agent.max_turns":
 				fmt.Println(cfg.Agent.MaxTurns)
 			case "agent.context_budget":
@@ -149,6 +153,12 @@ Keys:
 		case "model.endpoint":
 			cfg.Model.Endpoint = value
 			cfg.Model.UserConfigured = true
+		case "model.max_tokens":
+			n, err := parseNonNegativeInt(key, value)
+			if err != nil {
+				return err
+			}
+			cfg.Model.MaxTokens = n
 		case "agent.max_turns":
 			n, err := parseNonNegativeInt(key, value)
 			if err != nil {
