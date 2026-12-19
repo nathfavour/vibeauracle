@@ -199,7 +199,11 @@ func (m *Memory) Recall(ctx context.Context, query string, rootPath string) ([]s
 	}
 
 	if strings.TrimSpace(query) != "" && m.db != nil {
-		rows, err := m.db.Query("SELECT value FROM memory WHERE value LIKE ? LIMIT ?", "%"+query+"%", maxHistory)
+		// Internal behavior logs and persisted step buffers are not knowledge:
+		// recalling them re-injects the same prompt/tool output on every run.
+		rows, err := m.db.Query(
+			"SELECT value FROM memory WHERE substr(key,1,1) <> '_' AND substr(key,1,7) <> 'prompt:' AND value LIKE ? LIMIT ?",
+			"%"+query+"%", maxHistory)
 		if err == nil {
 			var snippets []string
 			for rows.Next() {

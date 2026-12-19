@@ -2,9 +2,12 @@ package context
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
+
+	_ "github.com/glebarez/go-sqlite"
 )
 
 func TestWindow_Add(t *testing.T) {
@@ -124,5 +127,39 @@ func TestClipRunes(t *testing.T) {
 	}
 	if clipRunes("short", 10) != "short" {
 		t.Fatalf("short string was clipped")
+	}
+}
+
+func TestMemoryRecallSkipsInternalKeys(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE memory (key TEXT PRIMARY KEY, value TEXT, updated_at TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO memory (key, value) VALUES
+		('prompt:1', 'prompt: fix the bug'),
+		('_step_1', '_step: fix the bug'),
+		('knowledge:1', 'durable fact: fix the bug')`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM memory WHERE substr(key,1,1) <> '_' AND substr(key,1,7) <> 'prompt:' AND value LIKE ?", "%fix the bug%").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("db sanity count=%d err=%v", n, err)
+	}
+	m := &Memory{db: db, Window: NewWindow(5)}
+	got, err := m.Recall(context.Background(), "fix the bug", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(got, "\n")
+	if !strings.Contains(joined, "durable fact") {
+		t.Fatalf("expected durable memory, got %q", joined)
+	}
+	if strings.Contains(joined, "prompt: fix") || strings.Contains(joined, "_step: fix") {
+		t.Fatalf("internal rows leaked into recall: %q", joined)
 	}
 }
