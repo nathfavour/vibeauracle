@@ -181,3 +181,27 @@ func TestCompatMaxTokensFromConfig(t *testing.T) {
 		t.Fatalf("max_tokens = %d, want 1024", seen.MaxTokens)
 	}
 }
+
+func TestIsRetryable(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{&APIError{StatusCode: 429}, true},
+		{&APIError{StatusCode: 500}, true},
+		{&APIError{StatusCode: 503}, true},
+		{&APIError{StatusCode: 408}, true},
+		{&APIError{StatusCode: 400}, false},
+		{&APIError{StatusCode: 401}, false},
+		{&APIError{StatusCode: 403}, false},
+		{&APIError{StatusCode: 404}, false},
+		{fmt.Errorf("wrapped: %w", &APIError{StatusCode: 400}), false},
+		{context.Canceled, false},
+		{fmt.Errorf("network blip"), true},
+	}
+	for _, tc := range cases {
+		if got := IsRetryable(tc.err); got != tc.want {
+			t.Errorf("IsRetryable(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -417,6 +418,39 @@ func (p *OpenAICompatibleProvider) Embed(ctx context.Context, texts []string) ([
 	return result, nil
 }
 
+// APIError is returned when a provider responds with a non-2xx status.
+type APIError struct {
+	Provider   string
+	Operation  string
+	StatusCode int
+	Message    string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("%s %s failed (HTTP %d): %s", e.Provider, e.Operation, e.StatusCode, e.Message)
+}
+
+func (e *APIError) Retryable() bool {
+	switch e.StatusCode {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	}
+	return e.StatusCode >= 500
+}
+
+// IsRetryable reports whether an error is worth retrying without risking
+// repeated charges or auth failures.
+func IsRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Retryable()
+	}
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
 func (p *OpenAICompatibleProvider) apiError(op string, resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	var parsed struct {
@@ -432,5 +466,10 @@ func (p *OpenAICompatibleProvider) apiError(op string, resp *http.Response) erro
 	if msg == "" {
 		msg = resp.Status
 	}
-	return fmt.Errorf("%s %s failed (HTTP %d): %s", p.name, op, resp.StatusCode, msg)
+	return &APIError{
+		Provider:   p.name,
+		Operation:  op,
+		StatusCode: resp.StatusCode,
+		Message:    msg,
+	}
 }

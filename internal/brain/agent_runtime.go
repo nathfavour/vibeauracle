@@ -291,12 +291,22 @@ func summarizeCompacted(entries []agentTranscriptEntry) string {
 	return fmt.Sprintf("%d steps (%s)", total, strings.Join(parts, ", "))
 }
 
+func newAgentBackoff() backoff.BackOff {
+	b := backoff.NewExponentialBackOff()
+	b.InitialInterval = 400 * time.Millisecond
+	b.RandomizationFactor = 0.25
+	b.Multiplier = 1.6
+	b.MaxInterval = 5 * time.Second
+	b.MaxElapsedTime = 45 * time.Second
+	return b
+}
+
 func (b *Brain) generateAgentTurn(ctx context.Context, activeModel *model.Model, promptText string, silent bool) (model.GeneratedResponse, error) {
 	var gen model.GeneratedResponse
 	err := backoff.Retry(func() error {
 		g, err := activeModel.Provider().Generate(ctx, promptText)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || !model.IsRetryable(err) {
 				return backoff.Permanent(err)
 			}
 			if !silent {
@@ -306,7 +316,7 @@ func (b *Brain) generateAgentTurn(ctx context.Context, activeModel *model.Model,
 		}
 		gen = g
 		return nil
-	}, backoff.WithContext(backoff.NewExponentialBackOff(), ctx))
+	}, backoff.WithContext(newAgentBackoff(), ctx))
 	return gen, err
 }
 

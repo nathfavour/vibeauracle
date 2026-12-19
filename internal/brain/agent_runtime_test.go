@@ -320,3 +320,26 @@ func TestRunAgentToolTimeout(t *testing.T) {
 		t.Fatalf("observation = %q", outcomes[0].Observation)
 	}
 }
+
+type failingProvider struct {
+	scriptedProvider
+	calls int
+	err   error
+}
+
+func (p *failingProvider) Generate(ctx context.Context, promptText string) (model.GeneratedResponse, error) {
+	p.calls++
+	return model.GeneratedResponse{}, p.err
+}
+
+func TestGenerateAgentTurnSkipsNonRetryable(t *testing.T) {
+	p := &failingProvider{err: &model.APIError{Provider: "byok", Operation: "generate", StatusCode: 401, Message: "invalid key"}}
+	b := &Brain{config: &sys.Config{}}
+	_, err := b.generateAgentTurn(context.Background(), model.New(p), "prompt", true)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if p.calls != 1 {
+		t.Fatalf("calls = %d, want 1", p.calls)
+	}
+}
