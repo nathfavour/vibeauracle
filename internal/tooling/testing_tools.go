@@ -16,7 +16,7 @@ type TesterTool struct{}
 func (t *TesterTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "tester",
-		Description: "Autonomously detect and run tests for the current project. Supports Go, Node.js, Python, and Rust.",
+		Description: "Detect and run project tests.",
 		Source:      "system",
 		Category:    CategoryDevOps,
 		Roles:       []AgentRole{RoleEngineer, RoleCoder},

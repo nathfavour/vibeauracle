@@ -20,7 +20,7 @@ func NewToolDiscoveryTool(r *Registry) *ToolDiscoveryTool {
 func (t *ToolDiscoveryTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_tool_wand",
-		Description: "The Magic Wand: Search for tools, list available capabilities, or request new features. Use this when you lack a tool to complete a task.",
+		Description: "Search/list tools or request a feature.",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleAll},

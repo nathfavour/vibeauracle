@@ -138,7 +138,7 @@ func (s *System) layers(intent Intent, wd string) []string {
 	layers := []string{}
 
 	// Base system layer: keep it short and action-first.
-	layers = append(layers, "You are Auracle, a terse coding agent. Solve the highest-impact issue with the smallest correct change; use tools directly. Think internally; never echo instructions, context, or recall.")
+	layers = append(layers, "You are Auracle, a terse coding agent. Use tools directly; make the smallest correct change; never echo instructions or context.")
 
 	// Project-native layer: discover instructions and repo identity.
 	if wd != "" {
@@ -195,18 +195,18 @@ func (s *System) layers(intent Intent, wd string) []string {
 	// Mode layer
 	switch intent {
 	case IntentAsk:
-		layers = append(layers, "Mode: answer clearly and briefly. Do not use tools.")
+		layers = append(layers, "Mode: answer briefly; no tools.")
 	case IntentPlan:
-		layers = append(layers, "Mode: plan the smallest valuable steps; inspect with tools only when needed.")
+		layers = append(layers, "Mode: plan minimal steps; inspect only as needed.")
 	case IntentCRUD:
-		layers = append(layers, "Mode: execute end-to-end. Edit existing files with sys_edit {path,old,new}; sys_patch for multi-hunk diffs; verify once when practical, then summarize.")
+		layers = append(layers, "Mode: execute end-to-end with sys_edit; verify once when practical; then summarize.")
 	case IntentAuracle:
-		layers = append(layers, "Mode: autonomous coding loop. Work until the request is complete; focus on the highest-leverage next action and verify results.")
+		layers = append(layers, "Mode: autonomous loop until complete; take the highest-leverage next action and verify.")
 		layers = append(layers, AURACLE_SYSTEM_PROMPT)
 	case IntentVibe:
-		layers = append(layers, "Mode: external agent backend. Emit raw technical output with no filler.")
+		layers = append(layers, "Mode: external agent backend; raw technical output only.")
 	case IntentChat:
-		layers = append(layers, "Mode: general conversation. Stay concise.")
+		layers = append(layers, "Mode: concise conversation.")
 	default:
 		layers = append(layers, "Mode: execute the requested task.")
 	}
@@ -217,18 +217,17 @@ func (s *System) layers(intent Intent, wd string) []string {
 // ToolProtocolInstructions is the compact tool-use contract shared by the
 // prompt system and fallback prompt builder.
 const ToolProtocolInstructions = `TOOL PROTOCOL:
-- Emit calls as JSON: {"tool":"name","parameters":{...}} or a JSON array; flat args, fenced JSON, and <tool_call> tags also work.
-- Each turn returns tool results; keep going until done, then reply plain text with NO JSON.
-- Existing files: sys_edit {path,old,new} with exact unique old text (preferred); sys_patch for multi-hunk diffs; sys_write_file only for new files/full rewrites.
-- Read only needed files/lines; batch independent calls; skip redundant reads. Run tester once after edits; once it passes, stop calling tools and give a short plain-text summary.
-- Never repeat a failed/identical call; fix args or approach. No git commits unless asked.
+- Calls: {"tool":"name","parameters":{...}} or JSON array; flat args, fenced JSON, <tool_call> accepted.
+- Each turn returns results; continue until done, then reply plain text with NO JSON.
+- Prefer sys_edit {path,old,new} (exact unique old) for existing files; sys_patch for multi-hunk; sys_write_file for new/rewrites.
+- Read only needed files/lines; batch independent calls; skip redundant calls. Run tester once after edits; once it passes, stop tools and summarize.
+- Never repeat a failed/identical call; fix args/approach. No git commits unless asked.
 - More tools: sys_tool_wand {"action":"search","query":"..."}.
-
-Example: {"tool":"sys_edit","parameters":{"path":"a.go","old":"return a - b","new":"return a + b"}}`
+Example: {"tool":"sys_edit","parameters":{"path":"a.go","old":"a - b","new":"a + b"}}`
 
 func (s *System) compose(intent Intent, layers []string, recall string, snapshot sys.Snapshot, toolDefs string, userText string, history string) string {
 	b := strings.Builder{}
-	b.WriteString("SYSTEM INSTRUCTIONS:\n")
+	b.WriteString("SYSTEM:\n")
 	for _, l := range layers {
 		b.WriteString("- ")
 		b.WriteString(l)
@@ -247,25 +246,26 @@ func (s *System) compose(intent Intent, layers []string, recall string, snapshot
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\nSYSTEM SNAPSHOT:\n")
-	b.WriteString(fmt.Sprintf("CWD: %s\nCPU: %.2f%%\nMEM: %.2f%%\n", snapshot.WorkingDir, snapshot.CPUUsage, snapshot.MemoryUsage))
+	b.WriteString("\nSNAPSHOT: cwd=")
+	b.WriteString(snapshot.WorkingDir)
+	b.WriteString(fmt.Sprintf(" cpu=%.1f%% mem=%.1f%%\n", snapshot.CPUUsage, snapshot.MemoryUsage))
 	if strings.TrimSpace(s.projectContext) != "" {
-		b.WriteString("\nPROJECT CONTEXT:\n")
-		b.WriteString(s.projectContext)
+		b.WriteString("PROJECT: ")
+		b.WriteString(strings.TrimSpace(s.projectContext))
 		b.WriteString("\n")
 	}
 
 	// Security: Only provide tool definitions and instructions if the intent is TASK-ORIENTED (CRUD, Plan, or Auracle).
 	// For Chat and Ask mode, we hide tools to prevent accidental/hallucinated execution.
 	if (intent == IntentCRUD || intent == IntentPlan || intent == IntentAuracle) && strings.TrimSpace(toolDefs) != "" {
-		b.WriteString("\nAVAILABLE TOOLS (name(params): description; * = required):\n")
+		b.WriteString("\nTOOLS (name(params): desc; * required):\n")
 		b.WriteString(toolDefs)
 		b.WriteString("\n")
 		b.WriteString(ToolProtocolInstructions)
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\nUSER PROMPT:\n")
+	b.WriteString("\nUSER:\n")
 	b.WriteString(userText)
 	b.WriteString("\n")
 

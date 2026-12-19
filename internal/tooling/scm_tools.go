@@ -15,7 +15,7 @@ type SCMStatusTool struct{}
 func (t *SCMStatusTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "scm_status",
-		Description: "Show the working tree status (git status).",
+		Description: "Show git working tree status.",
 		Source:      "system",
 		Category:    CategoryDevOps,
 		Roles:       []AgentRole{RoleEngineer, RoleCoder},

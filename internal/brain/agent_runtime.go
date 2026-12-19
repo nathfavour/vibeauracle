@@ -38,8 +38,6 @@ var defaultAgentToolNames = []string{
 	"lang_check",
 	"tester",
 	"scm_status",
-	"scm_add",
-	"scm_commit",
 }
 
 type agentLimits struct {

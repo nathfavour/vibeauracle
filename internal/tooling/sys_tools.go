@@ -34,7 +34,7 @@ func NewReadFileTool(f sys.FS) *ReadFileTool {
 func (t *ReadFileTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_read_file",
-		Description: "Read the content of a file from the filesystem.",
+		Description: "Read file content (optional line range).",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},
@@ -108,7 +108,7 @@ func NewWriteFileTool(f sys.FS) *WriteFileTool {
 func (t *WriteFileTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_write_file",
-		Description: "Create or overwrite a file with specific content.",
+		Description: "Create or overwrite a file.",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},
@@ -156,7 +156,7 @@ type ShellExecTool struct{}
 func (t *ShellExecTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_shell_exec",
-		Description: "Execute a shell command. Use the full command string (supports pipes, &&, redirects); optional args run the command directly without a shell.",
+		Description: "Run a shell command (pipes/redirects supported).",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleEngineer},
@@ -230,7 +230,7 @@ func NewSystemInfoTool(m *sys.Monitor) *SystemInfoTool {
 func (t *SystemInfoTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_info",
-		Description: "Get a snapshot of current system resource usage.",
+		Description: "Get current CPU/memory usage.",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleAll},
@@ -258,7 +258,7 @@ type DeviceDeepDiveTool struct{}
 func (t *DeviceDeepDiveTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_device_deep_dive",
-		Description: "Get detailed hardware, OS, and environment information beyond basic metrics.",
+		Description: "Get detailed hardware/OS info.",
 		Source:      "system",
 		Category:    CategorySystem,
 		Roles:       []AgentRole{RoleEngineer, RoleArchitect},
@@ -332,7 +332,7 @@ func NewListFilesTool(f sys.FS) *ListFilesTool {
 func (t *ListFilesTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_list_files",
-		Description: "List files and directories in a given path.",
+		Description: "List files and directories.",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},
@@ -375,7 +375,7 @@ type FetchURLTool struct{}
 func (t *FetchURLTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "http_fetch",
-		Description: "Fetch the content of a public URL (HTTP/HTTPS).",
+		Description: "Fetch a public URL.",
 		Source:      "system",
 		Category:    CategoryNetwork,
 		Roles:       []AgentRole{RoleEngineer, RoleArchitect},

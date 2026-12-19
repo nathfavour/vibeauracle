@@ -28,7 +28,7 @@ type LangOutlineTool struct{}
 func (t *LangOutlineTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "lang_outline",
-		Description: "Offline structural outline (functions, methods, types, classes, traits) for Go, TypeScript, JavaScript and Rust files or directories.",
+		Description: "Offline symbols/outline for Go/TS/JS/Rust.",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleArchitect, RoleResearcher},
@@ -117,7 +117,7 @@ type LangIndexTool struct{}
 func (t *LangIndexTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "lang_index",
-		Description: "Build an offline symbol index across Go, TypeScript, JavaScript and Rust sources; optionally filter by name substring.",
+		Description: "Offline symbol index for Go/TS/JS/Rust.",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleArchitect, RoleResearcher},
@@ -174,7 +174,7 @@ type LangCheckTool struct{}
 func (t *LangCheckTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "lang_check",
-		Description: "Run offline syntax diagnostics (Go parser + delimiter checks) for Go, TypeScript, JavaScript and Rust sources.",
+		Description: "Offline syntax diagnostics for Go/TS/JS/Rust.",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleQA},
@@ -220,7 +220,7 @@ type LangDetectTool struct{}
 func (t *LangDetectTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "lang_detect",
-		Description: "Detect project languages, file counts and ecosystem markers (go.mod, package.json, Cargo.toml) offline.",
+		Description: "Detect languages and ecosystem markers offline.",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer, RoleArchitect},

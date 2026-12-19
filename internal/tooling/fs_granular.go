@@ -25,7 +25,7 @@ func NewListDirTool(f sys.FS) *ListDirTool {
 func (t *ListDirTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "fs_list_dir",
-		Description: "List files in a directory with metadata (size, type).",
+		Description: "List directory files with metadata.",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleResearcher, RoleArchitect}, // "RoleResearch" typo fixed to "RoleResearcher" in logic
@@ -67,7 +67,7 @@ type GrepTool struct{}
 func (t *GrepTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "fs_grep",
-		Description: "Search for regex patterns in files (pure Go, no external grep required).",
+		Description: "Search regex patterns in files.",
 		Source:      "system",
 		Category:    CategoryAnalysis,
 		Roles:       []AgentRole{RoleResearcher, RoleEngineer},

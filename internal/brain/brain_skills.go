@@ -88,14 +88,13 @@ func projectBrief(root string) string {
 	if err != nil || len(info.Languages) == 0 {
 		return ""
 	}
-	var sb strings.Builder
+	var parts []string
 	for _, l := range info.Languages {
-		fmt.Fprintf(&sb, "- %s: %d files", l.Language, l.Files)
+		part := fmt.Sprintf("%s(%d files", l.Language, l.Files)
 		if len(l.Markers) > 0 {
-			sb.WriteString(" (" + strings.Join(l.Markers, ", ") + ")")
+			part += "; " + strings.Join(l.Markers, ",")
 		}
-		sb.WriteString("\n")
+		parts = append(parts, part+")")
 	}
-	sb.WriteString("Prefer lang_outline, lang_index and lang_check for offline structural analysis before reading many files.")
-	return sb.String()
+	return strings.Join(parts, " ") + ". Prefer lang_outline/lang_check before broad reads."
 }

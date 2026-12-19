@@ -419,7 +419,7 @@ type mcpToolsTool struct{ m *Manager }
 func (t *mcpToolsTool) Metadata() tooling.ToolMetadata {
 	return tooling.ToolMetadata{
 		Name:        "mcp_tools",
-		Description: "List tools available on connected MCP servers. Optionally pass server and tool to read a tool's full schema before calling mcp_call.",
+		Description: "List MCP tools or inspect one tool schema.",
 		Source:      "mcp",
 		Category:    tooling.CategoryMCP,
 		Roles:       []tooling.AgentRole{tooling.RoleAll},
@@ -485,7 +485,7 @@ type mcpCallTool struct{ m *Manager }
 func (t *mcpCallTool) Metadata() tooling.ToolMetadata {
 	return tooling.ToolMetadata{
 		Name:        "mcp_call",
-		Description: "Call a tool on a connected MCP server. Use server+tool or a full name like mcp__kylrix__list_workspaces. Read the schema with mcp_tools first for unfamiliar tools.",
+		Description: "Call an MCP tool (server+tool or mcp__server__tool).",
 		Source:      "mcp",
 		Category:    tooling.CategoryMCP,
 		Roles:       []tooling.AgentRole{tooling.RoleAll},
