@@ -104,6 +104,9 @@ func TestOpenRouterStreaming(t *testing.T) {
 		if req.Model != "deepseek/deepseek-chat" || !req.Stream {
 			t.Errorf("unexpected request: %+v", req)
 		}
+		if req.StreamOptions == nil || !req.StreamOptions.IncludeUsage {
+			t.Errorf("stream_options must request usage: %+v", req.StreamOptions)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\n")

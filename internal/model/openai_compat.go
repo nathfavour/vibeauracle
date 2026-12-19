@@ -179,11 +179,16 @@ type compatMessage struct {
 	Content string `json:"content"`
 }
 
+type compatStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
 type compatRequest struct {
-	Model     string          `json:"model"`
-	Messages  []compatMessage `json:"messages"`
-	Stream    bool            `json:"stream,omitempty"`
-	MaxTokens int             `json:"max_tokens,omitempty"`
+	Model         string               `json:"model"`
+	Messages      []compatMessage      `json:"messages"`
+	Stream        bool                 `json:"stream,omitempty"`
+	StreamOptions *compatStreamOptions `json:"stream_options,omitempty"`
+	MaxTokens     int                  `json:"max_tokens,omitempty"`
 }
 
 type compatResponse struct {
@@ -210,12 +215,16 @@ func (p *OpenAICompatibleProvider) Generate(ctx context.Context, prompt string) 
 	}
 
 	stream := p.onDelta != nil
-	payload, err := json.Marshal(compatRequest{
+	reqPayload := compatRequest{
 		Model:     p.modelName,
 		Messages:  []compatMessage{{Role: "user", Content: prompt}},
 		Stream:    stream,
 		MaxTokens: p.maxTokens,
-	})
+	}
+	if stream {
+		reqPayload.StreamOptions = &compatStreamOptions{IncludeUsage: true}
+	}
+	payload, err := json.Marshal(reqPayload)
 	if err != nil {
 		return GeneratedResponse{}, fmt.Errorf("%s generate: %w", p.name, err)
 	}
