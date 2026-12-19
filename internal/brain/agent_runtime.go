@@ -333,6 +333,7 @@ type agentRunParams struct {
 
 func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error) {
 	limits := b.agentLimits()
+	basePrompt := fitBasePrompt(p.basePrompt, limits.ContextBudget)
 	state := newAgentRunState()
 	var fullResponse strings.Builder
 	var fullReasoning strings.Builder
@@ -433,7 +434,7 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			}
 		}
 
-		turnPrompt := state.renderPrompt(p.basePrompt, turn, limits)
+		turnPrompt := state.renderPrompt(basePrompt, turn, limits)
 		gen, err := b.generateAgentTurn(ctx, p.activeModel, turnPrompt, p.silent)
 		if err != nil {
 			if !p.silent {
@@ -599,6 +600,20 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			return finalize(fmt.Sprintf("%d consecutive failed turns", state.consecutiveFailTurns)), nil
 		}
 	}
+}
+
+func fitBasePrompt(base string, contextBudget int) string {
+	if contextBudget <= 0 {
+		contextBudget = defaultContextBudget
+	}
+	maxBase := contextBudget - 1400
+	if maxBase < 1000 {
+		maxBase = 1000
+	}
+	if utf8.RuneCountInString(base) <= maxBase {
+		return base
+	}
+	return truncateMiddleRunes(base, maxBase)
 }
 
 func truncateMiddleRunes(s string, max int) string {

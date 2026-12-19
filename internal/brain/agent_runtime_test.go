@@ -321,6 +321,20 @@ func TestRunAgentToolTimeout(t *testing.T) {
 	}
 }
 
+func TestFitBasePromptBounds(t *testing.T) {
+	big := "HEAD " + strings.Repeat("x", 50000) + " TAIL"
+	got := fitBasePrompt(big, 2000)
+	if !strings.HasPrefix(got, "HEAD") || !strings.HasSuffix(got, "TAIL") {
+		t.Fatalf("edges were not preserved: %q ... %q", got[:10], got[len(got)-10:])
+	}
+	if !strings.Contains(got, "truncated") {
+		t.Fatalf("expected truncation marker")
+	}
+	if n := utf8.RuneCountInString(got); n > 1100 {
+		t.Fatalf("fitted base length %d exceeds bound", n)
+	}
+}
+
 type failingProvider struct {
 	scriptedProvider
 	calls int
