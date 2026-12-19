@@ -24,6 +24,7 @@ func (p *SystemProvider) Provide(ctx context.Context) ([]Tool, error) {
 	tools := []Tool{
 		NewReadFileTool(p.fs),
 		NewWriteFileTool(p.fs),
+		NewEditFileTool(p.fs),
 		NewPatchTool(p.fs),
 		NewListFilesTool(p.fs),
 		NewListDirTool(p.fs),

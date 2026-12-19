@@ -43,7 +43,9 @@ func (t *ReadFileTool) Metadata() ToolMetadata {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": {"type": "string", "description": "Absolute or relative path to the file"}
+				"path": {"type": "string", "description": "Absolute or relative path to the file"},
+				"start_line": {"type": "integer", "description": "Optional 1-based first line to return"},
+				"end_line": {"type": "integer", "description": "Optional 1-based last line to return (inclusive)"}
 			},
 			"required": ["path"]
 		}`),
@@ -52,7 +54,9 @@ func (t *ReadFileTool) Metadata() ToolMetadata {
 
 func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (*ToolResult, error) {
 	var input struct {
-		Path string `json:"path"`
+		Path      string `json:"path"`
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return nil, err
@@ -66,7 +70,23 @@ func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (*Tool
 		return &ToolResult{Status: "error", Error: err}, err
 	}
 	originalSize := len(content)
-	output, truncated := truncateToolOutput(string(content), maxToolOutputBytes)
+	outBytes := content
+	if input.StartLine > 0 || input.EndLine > 0 {
+		lines := strings.Split(string(content), "\n")
+		start := input.StartLine
+		if start < 1 {
+			start = 1
+		}
+		end := input.EndLine
+		if end <= 0 || end > len(lines) {
+			end = len(lines)
+		}
+		if start > len(lines) || start > end {
+			return &ToolResult{Status: "error", Error: fmt.Errorf("invalid line range %d-%d for %d lines", start, end, len(lines))}, nil
+		}
+		outBytes = []byte(strings.Join(lines[start-1:end], "\n"))
+	}
+	output, truncated := truncateToolOutput(string(outBytes), maxToolOutputBytes)
 
 	ReportStatus("✅", "exec", fmt.Sprintf("Read %d bytes from %s", originalSize, input.Path))
 	return &ToolResult{

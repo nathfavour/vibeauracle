@@ -136,7 +136,7 @@ func (b *Brain) executeParsedCalls(ctx context.Context, calls []ParsedToolCall, 
 		if res != nil {
 			outcome.Artifacts = append(outcome.Artifacts, res.Artifacts...)
 		}
-		if resolved == "sys_write_file" || resolved == "sys_patch" {
+		if resolved == "sys_write_file" || resolved == "sys_patch" || resolved == "sys_edit" {
 			if p := extractPathArg(prepared); p != "" {
 				outcome.Artifacts = append(outcome.Artifacts, p)
 			}
@@ -174,6 +174,15 @@ func reportToolExecution(name string, args json.RawMessage) {
 		}
 		if json.Unmarshal(args, &in) == nil {
 			extra = "patch:" + in.Path + "\n" + in.Patch
+		}
+	case "sys_edit":
+		var in struct {
+			Path string `json:"path"`
+			Old  string `json:"old"`
+			New  string `json:"new"`
+		}
+		if json.Unmarshal(args, &in) == nil {
+			extra = "edit:" + in.Path + "\n-" + in.Old + "\n+" + in.New
 		}
 	}
 	if extra != "" {
@@ -249,9 +258,10 @@ var toolAliases = map[string]string{
 	"save_file":      "sys_write_file",
 	"patch":          "sys_patch",
 	"apply_patch":    "sys_patch",
-	"edit":           "sys_patch",
-	"edit_file":      "sys_patch",
-	"replace_file":   "sys_patch",
+	"edit":           "sys_edit",
+	"edit_file":      "sys_edit",
+	"replace_file":   "sys_edit",
+	"replace":        "sys_edit",
 	"shell":          "sys_shell_exec",
 	"shell_exec":     "sys_shell_exec",
 	"exec":           "sys_shell_exec",
@@ -440,6 +450,9 @@ var paramAliasTargets = map[string][]string{
 	"path":      {"file", "filepath", "file_path", "filename", "file_name", "target", "target_file", "dir", "directory", "folder", "root"},
 	"content":   {"contents", "text", "body", "code", "new_content"},
 	"patch":     {"diff", "unified_diff", "changes"},
+	"old":       {"old_string", "old_text", "find", "match_text"},
+	"new":       {"new_string", "new_text", "replacement", "replace_with"},
+	"all":       {"replace_all", "global"},
 	"pattern":   {"regex", "regexp", "search", "query", "term", "needle", "match"},
 	"command":   {"cmd", "script", "executable", "shell_command", "shell"},
 	"action":    {"op", "operation"},

@@ -203,7 +203,7 @@ func (s *System) layers(intent Intent, wd string) []string {
 	case IntentPlan:
 		layers = append(layers, "Mode: plan the smallest set of steps that deliver most of the value. Use tools to inspect when needed.")
 	case IntentCRUD:
-		layers = append(layers, "Mode: execute the task end-to-end. Make surgical file changes, prefer sys_patch for existing files, and verify when practical.")
+		layers = append(layers, "Mode: execute the task end-to-end. Make surgical edits with sys_edit, prefer sys_patch for multi-hunk diffs, verify once when practical.")
 	case IntentAuracle:
 		layers = append(layers, "Mode: autonomous coding loop. Work until the request is complete; focus on the highest-leverage next action and verify results.")
 		layers = append(layers, AURACLE_SYSTEM_PROMPT)
@@ -226,11 +226,12 @@ const ToolProtocolInstructions = `TOOL PROTOCOL:
 - Fenced JSON and <tool_call> tags are accepted.
 - After each tool result you get another turn; keep going until done, then reply plain text with no JSON.
 - Need another tool? sys_tool_wand {"action":"search","query":"..."}.
-- Read before editing. Use sys_patch for existing files; sys_write_file for new or full rewrites.
+- Read only what you need before editing. Existing files: sys_edit {path,old,new} with exact unique old text (preferred), or sys_patch for multi-hunk diffs; sys_write_file for new files/full rewrites.
+- Batch independent tool calls in one message; avoid redundant reads and avoid git commits unless asked.
 - On failure, fix args or approach; never repeat an identical failing call.
-- Keep patches minimal and context-rich. Final answer: concise summary + verification.
+- Keep edits minimal and context-rich. Final answer: concise summary + verification.
 
-Example: {"tool":"sys_patch","parameters":{"path":"a.go","patch":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"}}`
+Example: {"tool":"sys_edit","parameters":{"path":"a.go","old":"return a - b","new":"return a + b"}}`
 
 func (s *System) compose(intent Intent, layers []string, recall string, snapshot sys.Snapshot, toolDefs string, userText string, history string) string {
 	b := strings.Builder{}
