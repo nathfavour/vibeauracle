@@ -165,6 +165,7 @@ func (t *GrepTool) Execute(ctx context.Context, args json.RawMessage) (*ToolResu
 		if len(matches) >= maxMatches {
 			content += fmt.Sprintf("\n... (truncated at %d matches)", maxMatches)
 		}
+		content, _ = truncateToolOutput(content, maxToolOutputBytes)
 	}
 	return &ToolResult{Status: "success", Content: content, Data: matches}, nil
 }

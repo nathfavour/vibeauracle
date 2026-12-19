@@ -65,12 +65,14 @@ func (t *ReadFileTool) Execute(ctx context.Context, args json.RawMessage) (*Tool
 		ReportStatus("❌", "exec", fmt.Sprintf("Failed to read %s: %v", input.Path, err))
 		return &ToolResult{Status: "error", Error: err}, err
 	}
+	originalSize := len(content)
+	output, truncated := truncateToolOutput(string(content), maxToolOutputBytes)
 
-	ReportStatus("✅", "exec", fmt.Sprintf("Read %d bytes from %s", len(content), input.Path))
+	ReportStatus("✅", "exec", fmt.Sprintf("Read %d bytes from %s", originalSize, input.Path))
 	return &ToolResult{
 		Status:  "success",
-		Content: string(content),
-		Data:    map[string]interface{}{"size": len(content)},
+		Content: output,
+		Data:    map[string]interface{}{"size": originalSize, "truncated": truncated},
 	}, nil
 }
 
@@ -172,7 +174,14 @@ func (t *ShellExecTool) Execute(ctx context.Context, args json.RawMessage) (*Too
 	} else {
 		cmd = exec.CommandContext(ctx, input.Command, input.Args...)
 	}
-	output, err := cmd.CombinedOutput()
+	output := &cappedBuffer{limit: maxToolOutputBytes}
+	cmd.Stdout = output
+	cmd.Stderr = output
+	err := cmd.Run()
+	content := output.String()
+	if output.truncated {
+		content += "\n... [output truncated]"
+	}
 	status := "success"
 	if err != nil {
 		status = "error"
@@ -183,8 +192,8 @@ func (t *ShellExecTool) Execute(ctx context.Context, args json.RawMessage) (*Too
 
 	return &ToolResult{
 		Status:  status,
-		Content: string(output),
-		Meta:    map[string]interface{}{"command": input.Command},
+		Content: content,
+		Meta:    map[string]interface{}{"command": input.Command, "truncated": output.truncated},
 		Error:   err,
 	}, nil // We return nil error here because the *execution* succeeded, even if the command failed, but we populate Error in struct
 }
@@ -384,16 +393,17 @@ func (t *FetchURLTool) Execute(ctx context.Context, args json.RawMessage) (*Tool
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxToolOutputBytes+1))
 	if err != nil {
 		return &ToolResult{Status: "error", Error: err}, err
 	}
+	content, truncated := truncateToolOutput(string(body), maxToolOutputBytes)
 
 	ReportStatus("✅", "exec", fmt.Sprintf("Fetched %d bytes", len(body)))
 
 	return &ToolResult{
 		Status:  "success",
-		Content: string(body),
-		Meta:    map[string]interface{}{"status_code": resp.StatusCode},
+		Content: content,
+		Meta:    map[string]interface{}{"status_code": resp.StatusCode, "truncated": truncated},
 	}, nil
 }

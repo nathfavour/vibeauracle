@@ -8,7 +8,55 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
+
+const maxToolOutputBytes = 64 << 10
+
+// truncateToolOutput clips oversized tool output while keeping valid UTF-8.
+func truncateToolOutput(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s, false
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + fmt.Sprintf("\n... [truncated %d bytes]", len(s)-cut), true
+}
+
+// cappedBuffer discards bytes past its limit instead of growing without bound.
+type cappedBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	original := len(p)
+	if c.limit > 0 {
+		remain := c.limit - c.buf.Len()
+		if remain <= 0 {
+			c.truncated = true
+			return original, nil
+		}
+		if len(p) > remain {
+			p = p[:remain]
+			c.truncated = true
+		}
+	}
+	c.buf.Write(p)
+	return original, nil
+}
+
+func (c *cappedBuffer) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
 
 // Tool represents a programmable interface that can be exposed to a model.
 type Tool interface {
