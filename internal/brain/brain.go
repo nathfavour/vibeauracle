@@ -306,7 +306,7 @@ func (b *Brain) Process(ctx context.Context, reqObj interface{}) (interface{}, e
 		tooling.ReportStatus("🧠", "memory", "Analyzing conversation context...")
 	}
 
-	recentHistory := renderRecentHistory(session.Threads, 5, 6000, 500, 1500)
+	recentHistory := renderRecentHistory(session.Threads, 3, 3000, 300, 800)
 
 	augmentedPrompt := ""
 	var recs []prompt.Recommendation

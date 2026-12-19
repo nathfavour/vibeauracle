@@ -18,11 +18,12 @@ import (
 
 const (
 	maxProjectInstructionsChars = 4000
-	maxProjectRulesChars        = 3000
-	maxRecallChars              = 1500
-	maxHistoryChars             = 6000
-	maxRepoMetaChars            = 800
-	maxDeepKnowledgeChars       = 1500
+	maxManualInstructionsChars  = 2000
+	maxProjectRulesChars        = 2000
+	maxRecallChars              = 1000
+	maxHistoryChars             = 3000
+	maxRepoMetaChars            = 600
+	maxDeepKnowledgeChars       = 1000
 	repoMetaTTL                 = 10 * time.Minute
 	repoMetaTimeout             = 3 * time.Second
 	perceiveCheckInterval       = 30 * time.Second
@@ -191,7 +192,7 @@ func (s *System) layers(intent Intent, wd string) []string {
 	// Project layer (configurable)
 	if s.cfg != nil {
 		if strings.TrimSpace(s.cfg.Prompt.ProjectInstructions) != "" {
-			layers = append(layers, "MANUAL INSTRUCTIONS:\n"+s.cfg.Prompt.ProjectInstructions)
+			layers = append(layers, "MANUAL INSTRUCTIONS:\n"+clipRunes(s.cfg.Prompt.ProjectInstructions, maxManualInstructionsChars))
 		}
 	}
 
@@ -220,20 +221,16 @@ func (s *System) layers(intent Intent, wd string) []string {
 // ToolProtocolInstructions is the compact tool-use contract shared by the
 // prompt system and fallback prompt builder.
 const ToolProtocolInstructions = `TOOL PROTOCOL:
-- To call a tool, emit a JSON object: {"tool":"tool_name","parameters":{...}}
-- Multiple calls in one turn are allowed: [{"tool":"a","parameters":{...}},{"tool":"b","parameters":{...}}]
-- Flat arguments also work: {"tool":"sys_read_file","path":"file.go"}
-- Fenced JSON blocks and <tool_call> tags are accepted.
-- After each tool result you get another turn. Keep going until the task is complete.
-- When the task is complete, reply with normal plain text and no tool call JSON. That ends the task.
-- If a needed tool is not listed, use sys_tool_wand {"action":"search","query":"..."} to discover it.
-- Read before editing. Use sys_patch for existing files; sys_write_file for new files or full rewrites.
-- If a call fails, read the error, fix the arguments or change approach, and never repeat the exact same failing call.
-- Keep patches minimal, exact, and context-rich. If many files are involved, fix the highest-leverage file first.
-- Final answer: concise summary of changes and verification.
+- Emit tool calls as JSON: {"tool":"name","parameters":{...}}; multiple allowed as [...].
+- Flat args also work: {"tool":"sys_read_file","path":"file.go"}.
+- Fenced JSON and <tool_call> tags are accepted.
+- After each tool result you get another turn; keep going until done, then reply plain text with no JSON.
+- Need another tool? sys_tool_wand {"action":"search","query":"..."}.
+- Read before editing. Use sys_patch for existing files; sys_write_file for new or full rewrites.
+- On failure, fix args or approach; never repeat an identical failing call.
+- Keep patches minimal and context-rich. Final answer: concise summary + verification.
 
-Example:
-{"tool":"sys_patch","parameters":{"path":"internal/example.go","patch":"--- a/internal/example.go\n+++ b/internal/example.go\n@@ -1,3 +1,3 @@\n- old\n+ new\n"}}`
+Example: {"tool":"sys_patch","parameters":{"path":"a.go","patch":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"}}`
 
 func (s *System) compose(intent Intent, layers []string, recall string, snapshot sys.Snapshot, toolDefs string, userText string, history string) string {
 	b := strings.Builder{}

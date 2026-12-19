@@ -17,11 +17,11 @@ func TestRenderRecentHistoryBounds(t *testing.T) {
 			Response: fmt.Sprintf("response-%d %s", i, strings.Repeat("r", 8000)),
 		})
 	}
-	got := renderRecentHistory(threads, 5, 6000, 500, 1500)
+	got := renderRecentHistory(threads, 3, 3000, 300, 800)
 	if got == "" {
 		t.Fatal("expected history output")
 	}
-	if len(got) > 6500 {
+	if len(got) > 3500 {
 		t.Fatalf("history length %d exceeds bound", len(got))
 	}
 	if !strings.Contains(got, "prompt-9") {
@@ -30,7 +30,7 @@ func TestRenderRecentHistoryBounds(t *testing.T) {
 	if strings.Contains(got, "prompt-0") || strings.Contains(got, "response-0") {
 		t.Fatalf("oldest thread should be dropped")
 	}
-	if strings.Contains(got, strings.Repeat("r", 2000)) {
+	if strings.Contains(got, strings.Repeat("r", 1200)) {
 		t.Fatalf("response was not truncated")
 	}
 }
