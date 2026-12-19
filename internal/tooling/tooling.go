@@ -344,8 +344,8 @@ func (r *Registry) GetCompactPromptDefinitions(subset []string) string {
 	for _, t := range targets {
 		m := t.Metadata()
 		desc := oneLine(m.Description)
-		if len([]rune(desc)) > 120 {
-			desc = string([]rune(desc)[:117]) + "..."
+		if len([]rune(desc)) > 96 {
+			desc = string([]rune(desc)[:93]) + "..."
 		}
 		if params := summarizeToolParams(m.Parameters); params != "" {
 			fmt.Fprintf(&sb, "- %s(%s): %s\n", m.Name, params, desc)

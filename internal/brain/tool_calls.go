@@ -34,6 +34,7 @@ var (
 	reThoughtOpen    = regexp.MustCompile(`(?is)<thought>.*?</thought>|<thinking>.*?</thinking>|<reasoning>.*?</reasoning>`)
 	reEmptyToolTag   = regexp.MustCompile(`(?is)</?(tool_call|tool-call|function_call)>\s*`)
 	reEmptyFence     = regexp.MustCompile("(?s)[ \\t]*```[a-zA-Z0-9_-]*[ \\t]*\\r?\\n[ \\t]*```[ \\t]*")
+	reSpecialTokens  = regexp.MustCompile(`<\|(?:im_start|im_end|endoftext|eot_id|start_header_id|end_header_id|end)\|>|</s>`)
 )
 
 // ParseToolCalls extracts tool calls from model output in several common shapes:
@@ -880,6 +881,7 @@ func CleanResponseWithParsed(raw string, parsed toolParseResult) string {
 	cleaned = reThoughtOpen.ReplaceAllString(cleaned, "")
 	cleaned = reEmptyToolTag.ReplaceAllString(cleaned, "")
 	cleaned = reEmptyFence.ReplaceAllString(cleaned, "")
+	cleaned = reSpecialTokens.ReplaceAllString(cleaned, "")
 	cleaned = strings.TrimSpace(cleaned)
 	return cleaned
 }

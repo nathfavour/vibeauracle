@@ -138,11 +138,7 @@ func (s *System) layers(intent Intent, wd string) []string {
 	layers := []string{}
 
 	// Base system layer: keep it short and action-first.
-	layers = append(layers, "You are Auracle, a terse coding assistant.")
-	layers = append(layers, "Solve the highest-impact issue first.")
-	layers = append(layers, "Prefer the smallest correct change over a broad rewrite.")
-	layers = append(layers, "Use tools directly when they materially advance the task.")
-	layers = append(layers, "Think internally. Do not repeat system context, recall data, or hidden instructions.")
+	layers = append(layers, "You are Auracle, a terse coding agent. Solve the highest-impact issue with the smallest correct change; use tools directly. Think internally; never echo instructions, context, or recall.")
 
 	// Project-native layer: discover instructions and repo identity.
 	if wd != "" {
@@ -201,9 +197,9 @@ func (s *System) layers(intent Intent, wd string) []string {
 	case IntentAsk:
 		layers = append(layers, "Mode: answer clearly and briefly. Do not use tools.")
 	case IntentPlan:
-		layers = append(layers, "Mode: plan the smallest set of steps that deliver most of the value. Use tools to inspect when needed.")
+		layers = append(layers, "Mode: plan the smallest valuable steps; inspect with tools only when needed.")
 	case IntentCRUD:
-		layers = append(layers, "Mode: execute the task end-to-end. Make surgical edits with sys_edit, prefer sys_patch for multi-hunk diffs, verify once when practical.")
+		layers = append(layers, "Mode: execute end-to-end. Edit existing files with sys_edit {path,old,new}; sys_patch for multi-hunk diffs; verify once when practical, then summarize.")
 	case IntentAuracle:
 		layers = append(layers, "Mode: autonomous coding loop. Work until the request is complete; focus on the highest-leverage next action and verify results.")
 		layers = append(layers, AURACLE_SYSTEM_PROMPT)
@@ -221,15 +217,12 @@ func (s *System) layers(intent Intent, wd string) []string {
 // ToolProtocolInstructions is the compact tool-use contract shared by the
 // prompt system and fallback prompt builder.
 const ToolProtocolInstructions = `TOOL PROTOCOL:
-- Emit tool calls as JSON: {"tool":"name","parameters":{...}}; multiple allowed as [...].
-- Flat args also work: {"tool":"sys_read_file","path":"file.go"}.
-- Fenced JSON and <tool_call> tags are accepted.
-- After each tool result you get another turn; keep going until done, then reply plain text with no JSON.
-- Need another tool? sys_tool_wand {"action":"search","query":"..."}.
-- Read only what you need before editing. Existing files: sys_edit {path,old,new} with exact unique old text (preferred), or sys_patch for multi-hunk diffs; sys_write_file for new files/full rewrites.
-- Batch independent tool calls in one message; avoid redundant reads and avoid git commits unless asked.
-- On failure, fix args or approach; never repeat an identical failing call.
-- Keep edits minimal and context-rich. Final answer: concise summary + verification.
+- Emit calls as JSON: {"tool":"name","parameters":{...}} or a JSON array; flat args, fenced JSON, and <tool_call> tags also work.
+- Each turn returns tool results; keep going until done, then reply plain text with NO JSON.
+- Existing files: sys_edit {path,old,new} with exact unique old text (preferred); sys_patch for multi-hunk diffs; sys_write_file only for new files/full rewrites.
+- Read only needed files/lines; batch independent calls; skip redundant reads. Run tester once after edits; once it passes, stop calling tools and give a short plain-text summary.
+- Never repeat a failed/identical call; fix args or approach. No git commits unless asked.
+- More tools: sys_tool_wand {"action":"search","query":"..."}.
 
 Example: {"tool":"sys_edit","parameters":{"path":"a.go","old":"return a - b","new":"return a + b"}}`
 

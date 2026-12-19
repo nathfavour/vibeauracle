@@ -158,3 +158,10 @@ func TestParseToolCalls_NoFalsePositiveForGenericJSON(t *testing.T) {
 		t.Fatalf("generic JSON should be preserved, got %q", cleaned)
 	}
 }
+
+func TestCleanResponseStripsSpecialTokens(t *testing.T) {
+	raw := "Done. <|im_end|>\n<|start_header_id|>"
+	if got := CleanResponse(raw); got != "Done." {
+		t.Fatalf("cleaned = %q", got)
+	}
+}

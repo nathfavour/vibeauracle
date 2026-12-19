@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nathfavour/vibeauracle/model"
+	"github.com/nathfavour/vibeauracle/prompt"
 	"github.com/nathfavour/vibeauracle/sys"
 	"github.com/nathfavour/vibeauracle/tooling"
 )
@@ -355,5 +356,62 @@ func TestGenerateAgentTurnSkipsNonRetryable(t *testing.T) {
 	}
 	if p.calls != 1 {
 		t.Fatalf("calls = %d, want 1", p.calls)
+	}
+}
+
+func TestRunAgentAutoFinishesAfterVerification(t *testing.T) {
+	tester := &fakeTool{
+		meta: tooling.ToolMetadata{Name: "tester", Source: "system"},
+		run: func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
+			return &tooling.ToolResult{Content: "PASS", Status: "success"}, nil
+		},
+	}
+	readerCalls := 0
+	reader := &fakeTool{
+		meta: tooling.ToolMetadata{Name: "sys_read_file", Source: "system"},
+		run: func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
+			readerCalls++
+			return &tooling.ToolResult{Content: "content", Status: "success"}, nil
+		},
+	}
+	b := runtimeTestBrain(tester, reader)
+	p := &scriptedProvider{responses: []model.GeneratedResponse{
+		{Content: `{"tool":"tester","parameters":{}}`},
+		{Content: `{"tool":"sys_read_file","parameters":{"path":"main.go"}}`},
+	}}
+
+	resp := runScripted(t, b, p, "base")
+	if got := resp.Metadata["auto_finished"]; got != true {
+		t.Fatalf("auto_finished = %v", got)
+	}
+	if got := resp.Metadata["agent_turns"]; got != 2 {
+		t.Fatalf("agent_turns = %v, want 2", got)
+	}
+	if readerCalls != 0 {
+		t.Fatalf("read executed after passed verification: %d", readerCalls)
+	}
+	if !strings.Contains(resp.Content, "Tests passed") {
+		t.Fatalf("content = %q", resp.Content)
+	}
+}
+
+func TestExecuteParsedCallsDedupesBatch(t *testing.T) {
+	calls := 0
+	b := runtimeTestBrain(probeTool(func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
+		calls++
+		return &tooling.ToolResult{Content: "ok", Status: "success"}, nil
+	}))
+	outcomes, err := b.executeParsedCalls(context.Background(), []ParsedToolCall{
+		{Tool: "probe", Args: json.RawMessage(`{"value":"same"}`)},
+		{Tool: "probe", Args: json.RawMessage(`{"value":"same"}`)},
+	}, prompt.IntentCRUD, true, b.agentLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("execute calls = %d, want 1", calls)
+	}
+	if len(outcomes) != 2 || !strings.Contains(outcomes[1].Observation, "Skipped duplicate") {
+		t.Fatalf("outcomes = %+v", outcomes)
 	}
 }

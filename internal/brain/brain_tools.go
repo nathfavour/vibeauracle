@@ -25,6 +25,8 @@ type executedToolCall struct {
 	Success      bool
 	Observation  string
 	Artifacts    []string
+	Verifier     bool
+	Mutating     bool
 }
 
 func (b *Brain) executeToolCalls(ctx context.Context, input string, intent prompt.Intent) (bool, string, error, error) {
@@ -60,6 +62,7 @@ func (b *Brain) ExecuteTool(ctx context.Context, name string, args json.RawMessa
 
 func (b *Brain) executeParsedCalls(ctx context.Context, calls []ParsedToolCall, intent prompt.Intent, silent bool, limits agentLimits) ([]executedToolCall, error) {
 	outcomes := make([]executedToolCall, 0, len(calls))
+	seenBatch := make(map[string]bool, len(calls))
 	for _, call := range calls {
 		outcome := executedToolCall{Tool: call.Tool, ArgsDigest: hashBytes(call.Args)}
 		if call.ArgErr != "" {
@@ -101,6 +104,17 @@ func (b *Brain) executeParsedCalls(ctx context.Context, calls []ParsedToolCall, 
 			continue
 		}
 		outcome.ArgsDigest = hashBytes(prepared)
+		outcome.Verifier = isVerificationToolCall(resolved, prepared)
+		outcome.Mutating = isMutatingToolCall(resolved, prepared)
+
+		batchKey := resolved + "|" + string(prepared)
+		if seenBatch[batchKey] {
+			outcome.Success = true
+			outcome.Observation = "Skipped duplicate call in this message; use the earlier result."
+			outcomes = append(outcomes, outcome)
+			continue
+		}
+		seenBatch[batchKey] = true
 
 		if !silent {
 			reportToolExecution(resolved, prepared)
@@ -194,7 +208,7 @@ func reportToolExecution(name string, args json.RawMessage) {
 
 func formatToolResult(res *tooling.ToolResult) (string, bool) {
 	if res == nil {
-		return "status: error\nTool returned no result.", false
+		return "error: tool returned no result", false
 	}
 	success := res.Error == nil && res.Status != "error"
 	content := strings.TrimSpace(res.Content)
@@ -205,20 +219,19 @@ func formatToolResult(res *tooling.ToolResult) (string, bool) {
 		case res.Status != "":
 			content = res.Status
 		default:
-			content = "(no output)"
+			if success {
+				content = "ok"
+			} else {
+				content = "failed"
+			}
 		}
 	} else if res.Error != nil && !strings.Contains(content, res.Error.Error()) {
-		content += "\nError: " + res.Error.Error()
+		content += "\n" + res.Error.Error()
 	}
-	status := res.Status
-	if status == "" {
-		if success {
-			status = "success"
-		} else {
-			status = "error"
-		}
+	if success {
+		return content, true
 	}
-	return fmt.Sprintf("status: %s\n%s", status, content), success
+	return "error: " + content, false
 }
 
 func formatToolError(res *tooling.ToolResult, err error) string {
@@ -226,7 +239,7 @@ func formatToolError(res *tooling.ToolResult, err error) string {
 	if res != nil && strings.TrimSpace(res.Content) != "" && !strings.Contains(res.Content, msg) {
 		msg = strings.TrimSpace(res.Content) + "\nError: " + msg
 	}
-	return "status: error\n" + msg
+	return "error: " + msg
 }
 
 func extractPathArg(args json.RawMessage) string {

@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -122,6 +123,8 @@ type agentRunState struct {
 	parseFailures        int
 	repeatCounts         map[string]int
 	totalUsage           model.Usage
+	completionReady      bool
+	autoFinished         bool
 }
 
 func newAgentRunState() *agentRunState {
@@ -156,13 +159,13 @@ func usageTokenCount(u model.Usage) int {
 func (s *agentRunState) renderState(turn int, limits agentLimits) string {
 	var b strings.Builder
 	if limits.MaxTurns > 0 {
-		fmt.Fprintf(&b, "turn %d/%d\n", turn, limits.MaxTurns)
+		fmt.Fprintf(&b, "turn %d/%d ", turn, limits.MaxTurns)
 	} else {
-		fmt.Fprintf(&b, "turn %d (unlimited; stop when the request is complete)\n", turn)
+		fmt.Fprintf(&b, "turn %d (unlimited; stop when done) ", turn)
 	}
-	fmt.Fprintf(&b, "tools_called=%d tool_errors=%d", s.toolCalls, s.toolErrors)
+	fmt.Fprintf(&b, "tools=%d/%d", s.toolCalls, s.toolErrors)
 	if s.consecutiveFailTurns > 0 {
-		fmt.Fprintf(&b, " consecutive_failed_turns=%d", s.consecutiveFailTurns)
+		fmt.Fprintf(&b, " failed_turns=%d", s.consecutiveFailTurns)
 	}
 	b.WriteString("\n")
 	files := sortedFileList(s.touchedFiles)
@@ -174,9 +177,19 @@ func (s *agentRunState) renderState(turn int, limits agentLimits) string {
 		}
 		fmt.Fprintf(&b, "files_changed=%s\n", strings.Join(files, ", "))
 	}
-	b.WriteString("Next response: emit tool call JSON to continue, or plain text with no JSON to finish the task.\n")
-	b.WriteString("If a tool failed, fix the arguments or change approach; never repeat the identical failing call.\n")
+	if s.completionReady {
+		b.WriteString("tests=passed_after_changes; stop now: no more tools, reply a short plain-text summary.\n")
+	}
+	b.WriteString("Reply tool JSON to continue, or plain text (no JSON) to finish. Never repeat a failed/identical call.\n")
 	return b.String()
+}
+
+func (s *agentRunState) finishSummary() string {
+	files := sortedFileList(s.touchedFiles)
+	if len(files) > 0 {
+		return fmt.Sprintf("Done. Tests passed. Changed: %s.", strings.Join(files, ", "))
+	}
+	return "Done. Tests passed."
 }
 
 func (s *agentRunState) renderPrompt(base string, turn int, limits agentLimits) string {
@@ -369,6 +382,7 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			"parse_failures":  state.parseFailures,
 			"files_changed":   sortedFileList(state.touchedFiles),
 			"stopped_reason":  stopReason,
+			"auto_finished":   state.autoFinished,
 		}
 		if p.session != nil {
 			threadMeta := map[string]interface{}{
@@ -486,8 +500,25 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			tooling.ReportStatus("💬", "response", preview)
 		}
 
+		// Once verification has passed after the latest changes, a model that
+		// keeps emitting read-only/verification calls is looping, not progressing.
+		if len(parsed.Calls) > 0 && state.completionReady && allPostVerifySafeCalls(parsed.Calls) {
+			if fullResponse.Len() == 0 {
+				fullResponse.WriteString(state.finishSummary())
+			}
+			state.autoFinished = true
+			return finalize(""), nil
+		}
+
 		// Plain text with no tool calls finishes the task.
 		if len(parsed.Calls) == 0 && len(parsed.Errors) == 0 {
+			if state.completionReady && cleanResp == "" {
+				if fullResponse.Len() == 0 {
+					fullResponse.WriteString(state.finishSummary())
+				}
+				state.autoFinished = true
+				return finalize(""), nil
+			}
 			if cleanResp == "" && strings.TrimSpace(gen.Content) == "" {
 				state.consecutiveFailTurns++
 				state.addEntry(turn, "error", "Assistant returned an empty response. Continue the task with a tool call or provide a final plain-text answer.")
@@ -556,6 +587,15 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			} else {
 				state.toolErrors++
 			}
+			if o.Success && o.Verifier {
+				state.completionReady = true
+			}
+			if !o.Success && o.Verifier {
+				state.completionReady = false
+			}
+			if o.Success && o.Mutating {
+				state.completionReady = false
+			}
 			label := o.ResolvedName
 			if label == "" {
 				label = o.Tool
@@ -565,7 +605,25 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			if !o.Success {
 				kind = "error"
 			}
-			state.addEntry(turn, kind, fmt.Sprintf("%s -> %s", label, obs))
+			isRepeat := false
+			if limits.MaxRepeats > 0 && o.ArgsDigest != "" {
+				sig := label + "|" + o.ArgsDigest + "|" + hashBytes([]byte(o.Observation))
+				state.repeatCounts[sig]++
+				count := state.repeatCounts[sig]
+				if count >= 2 {
+					isRepeat = true
+				}
+				if count == limits.MaxRepeats {
+					repeatWarning = true
+				} else if count > limits.MaxRepeats {
+					repeatHalt = true
+				}
+			}
+			entryObs := obs
+			if isRepeat {
+				entryObs = "(identical call; result unchanged from earlier observation)"
+			}
+			state.addEntry(turn, kind, fmt.Sprintf("%s -> %s", label, entryObs))
 			if stepObs.Len() > 0 {
 				stepObs.WriteString("\n")
 			}
@@ -573,16 +631,6 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			for _, artifact := range o.Artifacts {
 				if strings.TrimSpace(artifact) != "" {
 					state.touchedFiles[artifact] = struct{}{}
-				}
-			}
-			if limits.MaxRepeats > 0 && o.ArgsDigest != "" {
-				sig := label + "|" + o.ArgsDigest + "|" + hashBytes([]byte(o.Observation))
-				state.repeatCounts[sig]++
-				count := state.repeatCounts[sig]
-				if count == limits.MaxRepeats {
-					repeatWarning = true
-				} else if count > limits.MaxRepeats {
-					repeatHalt = true
 				}
 			}
 		}
@@ -649,4 +697,161 @@ func sortedFileList(set map[string]struct{}) []string {
 	}
 	sort.Strings(files)
 	return files
+}
+
+func normalizedAgentToolName(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(strings.Trim(name, "`\"' ")))
+	if target, ok := toolAliases[lower]; ok {
+		return target
+	}
+	canon := canonicalToolName(name)
+	if target, ok := toolAliases[canon]; ok {
+		return target
+	}
+	return canon
+}
+
+func extractShellCommand(args json.RawMessage) string {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if len(args) > 0 && json.Unmarshal(args, &in) == nil {
+		return in.Command
+	}
+	return ""
+}
+
+var verificationCommandPrefixes = []string{
+	"go test", "go vet", "npm test", "npm run test", "pnpm test", "pnpm run test",
+	"yarn test", "cargo test", "cargo check", "pytest", "python -m pytest",
+	"python3 -m pytest", "node --test", "vitest", "npx vitest", "jest", "npx jest",
+	"bun test", "deno test", "tsc", "npx tsc", "mvn test", "gradle test", "dotnet test",
+}
+
+var readOnlyCommandPrefixes = []string{
+	"ls", "pwd", "cat ", "head ", "tail ", "grep ", "rg ", "find ", "wc ",
+	"stat ", "file ", "tree", "git status", "git diff", "git log", "git show",
+	"git branch", "go version", "go env", "node -v", "npm ls", "cargo metadata",
+}
+
+func shellCommandSegments(cmd string) []string {
+	parts := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(cmd)), func(r rune) bool {
+		return r == '&' || r == ';' || r == '|' || r == '\n'
+	})
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func isTestSegment(seg string) bool {
+	for _, p := range verificationCommandPrefixes {
+		if seg == p || strings.HasPrefix(seg, p+" ") || strings.HasPrefix(seg, p+"\t") {
+			return true
+		}
+	}
+	return false
+}
+
+func isReadOnlySegment(seg string) bool {
+	if isTestSegment(seg) || strings.HasPrefix(seg, "cd ") {
+		return true
+	}
+	for _, p := range readOnlyCommandPrefixes {
+		if strings.HasSuffix(p, " ") {
+			if strings.HasPrefix(seg, p) {
+				return true
+			}
+		} else if seg == p || strings.HasPrefix(seg, p+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeVerificationCommand(cmd string) bool {
+	segs := shellCommandSegments(cmd)
+	if len(segs) == 0 {
+		return false
+	}
+	sawTest := false
+	for _, seg := range segs {
+		if strings.HasPrefix(seg, "cd ") {
+			continue
+		}
+		if !isTestSegment(seg) {
+			return false
+		}
+		sawTest = true
+	}
+	return sawTest
+}
+
+func looksLikeReadOnlyShell(cmd string) bool {
+	segs := shellCommandSegments(cmd)
+	if len(segs) == 0 {
+		return false
+	}
+	for _, seg := range segs {
+		if !isReadOnlySegment(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+func isVerificationToolCall(name string, args json.RawMessage) bool {
+	n := normalizedAgentToolName(name)
+	if n == "tester" {
+		return true
+	}
+	if n == "sys_shell_exec" {
+		return looksLikeVerificationCommand(extractShellCommand(args))
+	}
+	return false
+}
+
+func isMutatingToolCall(name string, args json.RawMessage) bool {
+	n := normalizedAgentToolName(name)
+	switch n {
+	case "sys_edit", "sys_patch", "sys_write_file", "scm_add", "scm_commit":
+		return true
+	case "sys_shell_exec":
+		return !looksLikeReadOnlyShell(extractShellCommand(args))
+	}
+	return false
+}
+
+func isPostVerifySafeCall(call ParsedToolCall) bool {
+	if call.ArgErr != "" {
+		return false
+	}
+	n := normalizedAgentToolName(call.Tool)
+	switch n {
+	case "sys_read_file", "fs_list_dir", "fs_grep", "fs_stat", "sys_info",
+		"tester", "lang_outline", "lang_index", "lang_check", "lang_detect", "scm_status":
+		return true
+	}
+	if strings.HasPrefix(n, "lsp_") || strings.HasPrefix(n, "lang_") {
+		return true
+	}
+	if n == "sys_shell_exec" {
+		return looksLikeReadOnlyShell(extractShellCommand(call.Args))
+	}
+	return false
+}
+
+func allPostVerifySafeCalls(calls []ParsedToolCall) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	for _, call := range calls {
+		if !isPostVerifySafeCall(call) {
+			return false
+		}
+	}
+	return true
 }
