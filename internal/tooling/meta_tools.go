@@ -29,15 +29,8 @@ func (t *ToolDiscoveryTool) Metadata() ToolMetadata {
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": {
-					"type": "string",
-					"enum": ["search", "list_categories", "wish"],
-					"description": "The operation to perform"
-				},
-				"query": {
-					"type": "string",
-					"description": "Search term for 'search' action, or description of the desired tool for 'wish'"
-				}
+				"action": {"type": "string", "description": "search|list_categories|wish"},
+				"query": {"type": "string", "description": "Search term or wish description"}
 			},
 			"required": ["action"]
 		}`),

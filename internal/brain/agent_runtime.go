@@ -37,7 +37,6 @@ var defaultAgentToolNames = []string{
 	"lang_outline",
 	"lang_check",
 	"tester",
-	"scm_status",
 }
 
 type agentLimits struct {
@@ -94,10 +93,11 @@ func (b *Brain) agentToolDefinitions(customSubset []string) string {
 			subset = append(subset, name)
 		}
 	}
-	// Keep non-deferred external tools (e.g. MCP meta tools) visible.
+	// Keep non-deferred non-MCP extension tools visible. MCP tools stay
+	// discoverable through sys_tool_wand search so they cost nothing per turn.
 	for _, t := range b.tools.List() {
 		m := t.Metadata()
-		if m.Source != "system" && !m.Deferred && !seen[m.Name] {
+		if m.Source != "system" && !m.Deferred && m.Category != tooling.CategoryMCP && !seen[m.Name] {
 			seen[m.Name] = true
 			subset = append(subset, m.Name)
 		}

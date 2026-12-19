@@ -21,7 +21,7 @@ func NewEditFileTool(f sys.FS) *EditFileTool {
 func (t *EditFileTool) Metadata() ToolMetadata {
 	return ToolMetadata{
 		Name:        "sys_edit",
-		Description: "Replace exact unique substring in an existing file (cheapest edit).",
+		Description: "Replace exact unique substring.",
 		Source:      "system",
 		Category:    CategoryFileSystem,
 		Roles:       []AgentRole{RoleCoder, RoleEngineer},

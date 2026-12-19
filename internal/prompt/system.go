@@ -217,13 +217,12 @@ func (s *System) layers(intent Intent, wd string) []string {
 // ToolProtocolInstructions is the compact tool-use contract shared by the
 // prompt system and fallback prompt builder.
 const ToolProtocolInstructions = `TOOL PROTOCOL:
-- Calls: {"tool":"name","parameters":{...}} or JSON array; flat args, fenced JSON, <tool_call> accepted.
-- Each turn returns results; continue until done, then reply plain text with NO JSON.
-- Prefer sys_edit {path,old,new} (exact unique old) for existing files; sys_patch for multi-hunk; sys_write_file for new/rewrites.
-- Read only needed files/lines; batch independent calls; skip redundant calls. Run tester once after edits; once it passes, stop tools and summarize.
+- Calls: {"tool":"name","parameters":{...}} or array; flat/fenced/<tool_call> ok.
+- Continue after results; finish with plain text (no JSON).
+- Existing files: sys_edit {path,old,new} (exact unique old); multi-hunk: sys_patch; new/rewrite: sys_write_file.
+- Read minimal lines; batch calls; skip redundant calls. Run tester once after edits; when it passes, stop tools and summarize.
 - Never repeat a failed/identical call; fix args/approach. No git commits unless asked.
-- More tools: sys_tool_wand {"action":"search","query":"..."}.
-Example: {"tool":"sys_edit","parameters":{"path":"a.go","old":"a - b","new":"a + b"}}`
+- More tools: sys_tool_wand {action:"search",query:"..."}.`
 
 func (s *System) compose(intent Intent, layers []string, recall string, snapshot sys.Snapshot, toolDefs string, userText string, history string) string {
 	b := strings.Builder{}
@@ -258,7 +257,7 @@ func (s *System) compose(intent Intent, layers []string, recall string, snapshot
 	// Security: Only provide tool definitions and instructions if the intent is TASK-ORIENTED (CRUD, Plan, or Auracle).
 	// For Chat and Ask mode, we hide tools to prevent accidental/hallucinated execution.
 	if (intent == IntentCRUD || intent == IntentPlan || intent == IntentAuracle) && strings.TrimSpace(toolDefs) != "" {
-		b.WriteString("\nTOOLS (name(params): desc; * required):\n")
+		b.WriteString("\nTOOLS (*=required):\n")
 		b.WriteString(toolDefs)
 		b.WriteString("\n")
 		b.WriteString(ToolProtocolInstructions)

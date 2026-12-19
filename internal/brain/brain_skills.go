@@ -90,11 +90,11 @@ func projectBrief(root string) string {
 	}
 	var parts []string
 	for _, l := range info.Languages {
-		part := fmt.Sprintf("%s(%d files", l.Language, l.Files)
+		part := fmt.Sprintf("%s(%d", l.Language, l.Files)
 		if len(l.Markers) > 0 {
-			part += "; " + strings.Join(l.Markers, ",")
+			part += ";" + strings.Join(l.Markers, ",")
 		}
 		parts = append(parts, part+")")
 	}
-	return strings.Join(parts, " ") + ". Prefer lang_outline/lang_check before broad reads."
+	return strings.Join(parts, " ") + ". Prefer lang_outline/lang_check first."
 }
