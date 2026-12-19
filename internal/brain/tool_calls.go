@@ -247,7 +247,7 @@ func findJSONValueEnd(s string, start int) (int, bool) {
 				escaped = true
 				continue
 			}
-			if c == '"' {
+			if c == '"' && looksLikeJSONStringEnd(s, i) {
 				inString = false
 			}
 			continue
@@ -304,6 +304,50 @@ func unmarshalJSONAny(s string) (any, error) {
 	return v, nil
 }
 
+// looksLikeJSONStringEnd distinguishes a real closing quote from an
+// unescaped quote inside a string (common in weak-model file content).
+func looksLikeJSONStringEnd(s string, quotePos int) bool {
+	j := quotePos + 1
+	for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n') {
+		j++
+	}
+	if j >= len(s) {
+		return true
+	}
+	switch s[j] {
+	case '}', ']', ':':
+		return true
+	case ',':
+		j++
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n') {
+			j++
+		}
+		if j >= len(s) {
+			return true
+		}
+		c := s[j]
+		if c == '"' || c == '}' || c == ']' || c == '-' || (c >= '0' && c <= '9') {
+			return true
+		}
+		rest := s[j:]
+		if strings.HasPrefix(rest, "true") || strings.HasPrefix(rest, "false") || strings.HasPrefix(rest, "null") {
+			return true
+		}
+		if isIdentStart(c) {
+			k := j + 1
+			for k < len(s) && isIdentPart(s[k]) {
+				k++
+			}
+			for k < len(s) && (s[k] == ' ' || s[k] == '\t' || s[k] == '\r' || s[k] == '\n') {
+				k++
+			}
+			return k < len(s) && s[k] == ':'
+		}
+		return false
+	}
+	return false
+}
+
 func repairJSON(src string) string {
 	var b strings.Builder
 	b.Grow(len(src) + 16)
@@ -324,8 +368,12 @@ func repairJSON(src string) string {
 					i++
 				}
 			case '"':
-				b.WriteByte(c)
-				inDouble = false
+				if looksLikeJSONStringEnd(src, i) {
+					b.WriteByte(c)
+					inDouble = false
+				} else {
+					b.WriteString(`\"`)
+				}
 				i++
 			case '\n':
 				b.WriteString(`\n`)

@@ -587,11 +587,8 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			} else {
 				state.toolErrors++
 			}
-			if o.Success && o.Verifier {
-				state.completionReady = true
-			}
-			if !o.Success && o.Verifier {
-				state.completionReady = false
+			if o.Verifier {
+				state.completionReady = o.Success && !noTestsDetected(o.Observation)
 			}
 			if o.Success && o.Mutating {
 				state.completionReady = false
@@ -854,4 +851,14 @@ func allPostVerifySafeCalls(calls []ParsedToolCall) bool {
 		}
 	}
 	return true
+}
+
+func noTestsDetected(observation string) bool {
+	lower := strings.ToLower(observation)
+	for _, marker := range []string{"[no test files]", "no test files", "no tests ran", "no tests found", "0 tests"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }

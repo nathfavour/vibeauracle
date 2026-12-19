@@ -415,3 +415,24 @@ func TestExecuteParsedCallsDedupesBatch(t *testing.T) {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
 }
+
+func TestRunAgentDoesNotAutoFinishOnNoTests(t *testing.T) {
+	tester := &fakeTool{
+		meta: tooling.ToolMetadata{Name: "tester", Source: "system"},
+		run: func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
+			return &tooling.ToolResult{Content: "? example.com/x [no test files]", Status: "success"}, nil
+		},
+	}
+	b := runtimeTestBrain(tester)
+	p := &scriptedProvider{responses: []model.GeneratedResponse{
+		{Content: `{"tool":"tester","parameters":{}}`},
+		{Content: "Need to add a real test."},
+	}}
+	resp := runScripted(t, b, p, "base")
+	if got := resp.Metadata["auto_finished"]; got != false {
+		t.Fatalf("auto_finished = %v", got)
+	}
+	if resp.Content != "Need to add a real test." {
+		t.Fatalf("content = %q", resp.Content)
+	}
+}

@@ -165,3 +165,31 @@ func TestCleanResponseStripsSpecialTokens(t *testing.T) {
 		t.Fatalf("cleaned = %q", got)
 	}
 }
+
+func TestParseToolCalls_RepairsUnescapedQuotesAndNewlinesInContent(t *testing.T) {
+	input := `{"tool":"sys_write_file","parameters":{"content":"package main
+
+import "testing"
+
+func TestAdd(t *testing.T) {
+	result := Add(2, 3)
+	if result != 5 {
+		t.Errorf("Add(2, 3) = %d; want 5", result)
+	}
+}","path":"main_test.go"}}`
+	call := mustSingleCall(t, input)
+	if call.Tool != "sys_write_file" {
+		t.Fatalf("tool = %q", call.Tool)
+	}
+	var args map[string]any
+	if err := json.Unmarshal(call.Args, &args); err != nil {
+		t.Fatalf("invalid args %s: %v", call.Args, err)
+	}
+	content, _ := args["content"].(string)
+	if !strings.Contains(content, `import "testing"`) || !strings.Contains(content, `t.Errorf("Add(2, 3) = %d; want 5", result)`) {
+		t.Fatalf("content = %q", content)
+	}
+	if args["path"] != "main_test.go" {
+		t.Fatalf("path = %v", args["path"])
+	}
+}
