@@ -26,6 +26,7 @@ type Config struct {
 		Provider       string `mapstructure:"provider"`
 		Endpoint       string `mapstructure:"endpoint"`
 		Name           string `mapstructure:"name"`
+		MaxTokens      int    `mapstructure:"max_tokens"`
 		UserConfigured bool   `mapstructure:"user_configured"`
 	} `mapstructure:"model"`
 
@@ -105,6 +106,7 @@ func NewConfigManager() (*ConfigManager, error) {
 	v.SetDefault("model.provider", "ollama")
 	v.SetDefault("model.endpoint", "http://localhost:11434")
 	v.SetDefault("model.name", "llama3")
+	v.SetDefault("model.max_tokens", 4096)
 	v.SetDefault("agent.mode", "auracle")
 	v.SetDefault("agent.max_turns", 0)
 	v.SetDefault("agent.context_budget", 16000)
@@ -186,6 +188,7 @@ func (cm *ConfigManager) Save(cfg *Config) error {
 	cm.v.Set("model.provider", cfg.Model.Provider)
 	cm.v.Set("model.endpoint", cfg.Model.Endpoint)
 	cm.v.Set("model.name", cfg.Model.Name)
+	cm.v.Set("model.max_tokens", cfg.Model.MaxTokens)
 	cm.v.Set("model.user_configured", cfg.Model.UserConfigured)
 	cm.v.Set("agent.mode", cfg.Agent.Mode)
 	cm.v.Set("agent.active_custom", cfg.Agent.ActiveCustom)

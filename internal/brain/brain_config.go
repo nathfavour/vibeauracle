@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/nathfavour/vibeauracle/model"
@@ -71,6 +72,9 @@ func (b *Brain) providerConfigFor(provider, modelName string) (string, map[strin
 	}
 	if key := b.providerKey(normalized); key != "" {
 		configMap["api_key"] = key
+	}
+	if b.config.Model.MaxTokens > 0 {
+		configMap["max_tokens"] = strconv.Itoa(b.config.Model.MaxTokens)
 	}
 	return normalized, configMap, nil
 }

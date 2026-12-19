@@ -13,15 +13,21 @@ import (
 
 func init() {
 	Register(ProviderOllama, func(config map[string]string) (Provider, error) {
-		return NewOllamaProvider(compatEndpoint(config), config["model"])
+		p, err := NewOllamaProvider(compatEndpoint(config), config["model"])
+		if err != nil {
+			return nil, err
+		}
+		p.maxTokens = parsePositiveInt(config["max_tokens"])
+		return p, nil
 	})
 }
 
 // OllamaProvider implements the Provider interface for Ollama
 type OllamaProvider struct {
-	client  *api.Client
-	model   string
-	usageCB func(Usage)
+	client    *api.Client
+	model     string
+	maxTokens int
+	usageCB   func(Usage)
 	onDelta func(string)
 	onDone  func(string)
 }
@@ -94,6 +100,9 @@ func (p *OllamaProvider) Generate(ctx context.Context, prompt string) (Generated
 		Model:  p.model,
 		Prompt: prompt,
 		Stream: &stream,
+	}
+	if p.maxTokens > 0 {
+		req.Options = map[string]any{"num_predict": p.maxTokens}
 	}
 
 	fn := func(resp api.GenerateResponse) error {

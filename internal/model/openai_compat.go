@@ -10,16 +10,35 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 func init() {
 	Register(ProviderBYOK, func(config map[string]string) (Provider, error) {
-		return NewBYOKProvider(config["api_key"], config["model"], compatEndpoint(config))
+		p, err := NewBYOKProvider(config["api_key"], config["model"], compatEndpoint(config))
+		if err != nil {
+			return nil, err
+		}
+		p.maxTokens = parsePositiveInt(config["max_tokens"])
+		return p, nil
 	})
 	Register(ProviderOpenRouter, func(config map[string]string) (Provider, error) {
-		return NewOpenRouterProvider(config["api_key"], config["model"], compatEndpoint(config))
+		p, err := NewOpenRouterProvider(config["api_key"], config["model"], compatEndpoint(config))
+		if err != nil {
+			return nil, err
+		}
+		p.maxTokens = parsePositiveInt(config["max_tokens"])
+		return p, nil
 	})
+}
+
+func parsePositiveInt(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 func compatEndpoint(config map[string]string) string {
@@ -38,6 +57,7 @@ type OpenAICompatibleProvider struct {
 	apiKey    string
 	baseURL   string
 	modelName string
+	maxTokens int
 
 	usageCB func(Usage)
 	onDelta func(string)
@@ -160,9 +180,10 @@ type compatMessage struct {
 }
 
 type compatRequest struct {
-	Model    string          `json:"model"`
-	Messages []compatMessage `json:"messages"`
-	Stream   bool            `json:"stream,omitempty"`
+	Model     string          `json:"model"`
+	Messages  []compatMessage `json:"messages"`
+	Stream    bool            `json:"stream,omitempty"`
+	MaxTokens int             `json:"max_tokens,omitempty"`
 }
 
 type compatResponse struct {
@@ -190,9 +211,10 @@ func (p *OpenAICompatibleProvider) Generate(ctx context.Context, prompt string) 
 
 	stream := p.onDelta != nil
 	payload, err := json.Marshal(compatRequest{
-		Model:    p.modelName,
-		Messages: []compatMessage{{Role: "user", Content: prompt}},
-		Stream:   stream,
+		Model:     p.modelName,
+		Messages:  []compatMessage{{Role: "user", Content: prompt}},
+		Stream:    stream,
+		MaxTokens: p.maxTokens,
 	})
 	if err != nil {
 		return GeneratedResponse{}, fmt.Errorf("%s generate: %w", p.name, err)

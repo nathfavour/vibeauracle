@@ -152,3 +152,29 @@ func TestOpenRouterRequiresKey(t *testing.T) {
 		t.Fatal("expected missing key error")
 	}
 }
+
+func TestCompatMaxTokensFromConfig(t *testing.T) {
+	var seen compatRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&seen)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	p, err := GetProvider(ProviderBYOK, map[string]string{
+		"api_key":    "key",
+		"model":      "m",
+		"endpoint":   srv.URL,
+		"max_tokens": "1024",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Generate(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if seen.MaxTokens != 1024 {
+		t.Fatalf("max_tokens = %d, want 1024", seen.MaxTokens)
+	}
+}
