@@ -411,8 +411,36 @@ func TestExecuteParsedCallsDedupesBatch(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("execute calls = %d, want 1", calls)
 	}
-	if len(outcomes) != 2 || !strings.Contains(outcomes[1].Observation, "Skipped duplicate") {
+	if len(outcomes) != 2 || !strings.Contains(outcomes[1].Observation, "Skipped duplicate") || !outcomes[1].Skipped {
 		t.Fatalf("outcomes = %+v", outcomes)
+	}
+}
+
+func TestExecuteParsedCallsCapsUniqueBatch(t *testing.T) {
+	calls := 0
+	b := runtimeTestBrain(probeTool(func(ctx context.Context, args json.RawMessage) (*tooling.ToolResult, error) {
+		calls++
+		return &tooling.ToolResult{Content: "ok", Status: "success"}, nil
+	}))
+	parsed := make([]ParsedToolCall, 0, maxUniqueToolCallsPerResponse+5)
+	for i := 0; i < maxUniqueToolCallsPerResponse+5; i++ {
+		parsed = append(parsed, ParsedToolCall{
+			Tool: "probe",
+			Args: json.RawMessage(fmt.Sprintf(`{"value":"v%d"}`, i)),
+		})
+	}
+	outcomes, err := b.executeParsedCalls(context.Background(), parsed, prompt.IntentCRUD, true, b.agentLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != maxUniqueToolCallsPerResponse {
+		t.Fatalf("execute calls = %d, want %d", calls, maxUniqueToolCallsPerResponse)
+	}
+	if len(outcomes) != len(parsed) {
+		t.Fatalf("outcomes = %d, want %d", len(outcomes), len(parsed))
+	}
+	if !outcomes[len(outcomes)-1].CapSkipped || !outcomes[len(outcomes)-1].Skipped {
+		t.Fatalf("last outcome = %+v", outcomes[len(outcomes)-1])
 	}
 }
 

@@ -579,11 +579,20 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 		}
 
 		anySuccess := false
-		allFailed := len(outcomes) > 0
+		executedCount := 0
+		allFailed := true
+		capSkipped := 0
 		var repeatWarning bool
 		var repeatHalt bool
 		var stepObs strings.Builder
 		for _, o := range outcomes {
+			if o.Skipped {
+				if o.CapSkipped {
+					capSkipped++
+				}
+				continue
+			}
+			executedCount++
 			state.toolCalls++
 			if o.Success {
 				anySuccess = true
@@ -636,9 +645,12 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			}
 		}
 
+		if capSkipped > 0 {
+			state.addEntry(turn, "warning", fmt.Sprintf("Ignored %d extra tool calls (limit %d per response); batch fewer next turn.", capSkipped, maxUniqueToolCallsPerResponse))
+		}
 		if anySuccess {
 			state.consecutiveFailTurns = 0
-		} else if allFailed {
+		} else if executedCount > 0 && allFailed {
 			state.consecutiveFailTurns++
 		}
 		if repeatWarning {

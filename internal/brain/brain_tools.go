@@ -27,6 +27,8 @@ type executedToolCall struct {
 	Artifacts    []string
 	Verifier     bool
 	Mutating     bool
+	Skipped      bool
+	CapSkipped   bool
 }
 
 func (b *Brain) executeToolCalls(ctx context.Context, input string, intent prompt.Intent) (bool, string, error, error) {
@@ -60,9 +62,12 @@ func (b *Brain) ExecuteTool(ctx context.Context, name string, args json.RawMessa
 	return t.Execute(ctx, args)
 }
 
+const maxUniqueToolCallsPerResponse = 8
+
 func (b *Brain) executeParsedCalls(ctx context.Context, calls []ParsedToolCall, intent prompt.Intent, silent bool, limits agentLimits) ([]executedToolCall, error) {
 	outcomes := make([]executedToolCall, 0, len(calls))
 	seenBatch := make(map[string]bool, len(calls))
+	executedUnique := 0
 	for _, call := range calls {
 		outcome := executedToolCall{Tool: call.Tool, ArgsDigest: hashBytes(call.Args)}
 		if call.ArgErr != "" {
@@ -110,11 +115,20 @@ func (b *Brain) executeParsedCalls(ctx context.Context, calls []ParsedToolCall, 
 		batchKey := resolved + "|" + string(prepared)
 		if seenBatch[batchKey] {
 			outcome.Success = true
+			outcome.Skipped = true
 			outcome.Observation = "Skipped duplicate call in this message; use the earlier result."
 			outcomes = append(outcomes, outcome)
 			continue
 		}
 		seenBatch[batchKey] = true
+		if executedUnique >= maxUniqueToolCallsPerResponse {
+			outcome.Skipped = true
+			outcome.CapSkipped = true
+			outcome.Observation = fmt.Sprintf("Skipped: at most %d unique tool calls per response; continue next turn.", maxUniqueToolCallsPerResponse)
+			outcomes = append(outcomes, outcome)
+			continue
+		}
+		executedUnique++
 
 		if !silent {
 			reportToolExecution(resolved, prepared)
