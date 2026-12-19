@@ -99,6 +99,14 @@ func runScripted(t *testing.T, b *Brain, p *scriptedProvider, base string) Respo
 	return resp
 }
 
+func TestDefaultAgentLimits(t *testing.T) {
+	b := &Brain{config: &sys.Config{}}
+	limits := b.agentLimits()
+	if limits.ContextBudget != 16000 || limits.MaxObservationChars != 6000 {
+		t.Fatalf("unexpected default budgets: context=%d observation=%d", limits.ContextBudget, limits.MaxObservationChars)
+	}
+}
+
 func TestRunAgentUnlimitedTurns(t *testing.T) {
 	b := runtimeTestBrain(probeTool(nil))
 	p := &scriptedProvider{fallback: "All done."}
@@ -218,6 +226,9 @@ func TestRunAgentContextCompactionAndObservationCap(t *testing.T) {
 	}
 	if !strings.Contains(last, "(Compacted") {
 		t.Fatalf("expected compaction notice in prompt")
+	}
+	if !strings.Contains(last, "compacted_steps=") || !strings.Contains(last, "probe×") {
+		t.Fatalf("expected compacted step summary in prompt: %q", last)
 	}
 	if strings.Contains(last, "EARLY_MARKER") {
 		t.Fatalf("oldest entry should have been compacted out")

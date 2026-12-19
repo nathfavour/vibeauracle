@@ -245,9 +245,11 @@ func (b *Brain) syncRuntimeWiring() {
 
 	if b.memory != nil {
 		var provider model.Provider
-		if b.model != nil {
+		if b.model != nil && model.NormalizeProvider(b.config.Model.Provider) == model.ProviderOllama {
 			provider = b.model.Provider()
 		}
+		// Remote providers must never be used as a silent background embedder:
+		// recall/indexing would spend BYOK credits on every prompt and commit.
 		b.memory.SetEmbedder(provider)
 	}
 }

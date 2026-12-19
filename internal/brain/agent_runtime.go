@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	defaultContextBudget       = 24000
-	defaultMaxObservationChars = 12000
+	defaultContextBudget       = 16000
+	defaultMaxObservationChars = 6000
 	defaultMaxConsecutiveErrs  = 8
 	defaultMaxRepeats          = 3
 	defaultToolTimeoutSeconds  = 120
@@ -188,7 +188,7 @@ func (s *agentRunState) renderPrompt(base string, turn int, limits agentLimits) 
 		budget = defaultContextBudget
 	}
 	overhead := utf8.RuneCountInString(base) + utf8.RuneCountInString(stateBlock) +
-		len("\n\nAGENT STATE:\n\n\nTRANSCRIPT:\n") + 96
+		len("\n\nAGENT STATE:\n\n\nTRANSCRIPT:\n") + 240
 	available := budget - overhead
 	if available < 600 {
 		available = 600
@@ -220,6 +220,9 @@ func (s *agentRunState) renderPrompt(base string, turn int, limits agentLimits) 
 	b.WriteString(base)
 	b.WriteString("\n\nAGENT STATE:\n")
 	b.WriteString(stateBlock)
+	if skipped > 0 {
+		fmt.Fprintf(&b, "compacted_steps=%s\n", summarizeCompacted(s.entries[:skipped]))
+	}
 	b.WriteString("\n\nTRANSCRIPT:\n")
 	if skipped > 0 {
 		fmt.Fprintf(&b, "(Compacted %d older entries; see AGENT STATE summary.)\n", skipped)
@@ -239,6 +242,53 @@ func formatTranscriptEntry(e agentTranscriptEntry) string {
 		kind = "note"
 	}
 	return fmt.Sprintf("[turn %d %s] %s", e.Turn, kind, e.Text)
+}
+
+// summarizeCompacted condenses dropped transcript entries into a tiny tool-use
+// summary so the model retains progress awareness without the full text.
+func summarizeCompacted(entries []agentTranscriptEntry) string {
+	counts := make(map[string]int)
+	total := 0
+	for _, e := range entries {
+		if e.Kind != "observation" && e.Kind != "error" {
+			continue
+		}
+		label := e.Text
+		if i := strings.Index(label, " -> "); i > 0 {
+			label = label[:i]
+		}
+		label = strings.TrimSpace(label)
+		if label == "" {
+			label = "tool"
+		}
+		counts[label]++
+		total++
+	}
+	if total == 0 {
+		return "none"
+	}
+	type kv struct {
+		name  string
+		count int
+	}
+	items := make([]kv, 0, len(counts))
+	for name, count := range counts {
+		items = append(items, kv{name: name, count: count})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].count == items[j].count {
+			return items[i].name < items[j].name
+		}
+		return items[i].count > items[j].count
+	})
+	if len(items) > 5 {
+		items = items[:5]
+	}
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		parts = append(parts, fmt.Sprintf("%s×%d", it.name, it.count))
+	}
+	return fmt.Sprintf("%d steps (%s)", total, strings.Join(parts, ", "))
 }
 
 func (b *Brain) generateAgentTurn(ctx context.Context, activeModel *model.Model, promptText string, silent bool) (model.GeneratedResponse, error) {

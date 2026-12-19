@@ -39,6 +39,9 @@ func TestConfigManager(t *testing.T) {
 	if cfg.Prompt.Mode != "auto" {
 		t.Errorf("got prompt mode %q, want 'auto'", cfg.Prompt.Mode)
 	}
+	if cfg.Agent.ContextBudget != 16000 || cfg.Agent.MaxObservationChars != 6000 {
+		t.Errorf("got budgets context=%d observation=%d, want 16000/6000", cfg.Agent.ContextBudget, cfg.Agent.MaxObservationChars)
+	}
 
 	// Verify file existence
 	dataDir := filepath.Join(tmpHome, ".vibeauracle")
