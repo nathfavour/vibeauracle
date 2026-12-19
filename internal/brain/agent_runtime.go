@@ -26,6 +26,7 @@ const (
 var defaultAgentToolNames = []string{
 	"sys_read_file",
 	"sys_write_file",
+	"sys_edit",
 	"sys_patch",
 	"fs_list_dir",
 	"fs_grep",
@@ -365,6 +366,7 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 			"agent_turns":     state.turns,
 			"tool_calls":      state.toolCalls,
 			"tool_errors":     state.toolErrors,
+			"parse_failures":  state.parseFailures,
 			"files_changed":   sortedFileList(state.touchedFiles),
 			"stopped_reason":  stopReason,
 		}
@@ -470,7 +472,14 @@ func (b *Brain) runAgent(ctx context.Context, p agentRunParams) (Response, error
 
 		preview := cleanResp
 		if preview == "" {
-			preview = "Executing tools..."
+			switch {
+			case len(parsed.Errors) > 0:
+				preview = "Tool JSON error: " + parsed.Errors[0]
+			case strings.TrimSpace(gen.Content) == "":
+				preview = "(empty response)"
+			default:
+				preview = "Executing tools..."
+			}
 		}
 		preview = truncateMiddleRunes(preview, 100)
 		if !p.silent {

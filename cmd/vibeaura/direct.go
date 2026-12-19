@@ -9,9 +9,27 @@ import (
 
 	"github.com/nathfavour/vibeauracle/brain"
 	"github.com/nathfavour/vibeauracle/internal/doctor"
+	vmodel "github.com/nathfavour/vibeauracle/model"
 	"github.com/nathfavour/vibeauracle/tooling"
 	"github.com/spf13/cobra"
 )
+
+func reportDirectUsage(resp interface{}) {
+	if !directVerbose {
+		return
+	}
+	r, ok := resp.(brain.Response)
+	if !ok || r.Metadata == nil {
+		return
+	}
+	u, _ := r.Metadata["usage"].(vmodel.Usage)
+	fmt.Fprintf(os.Stderr, "\n[usage] in=%d out=%d total=%d cost=%.6f turns=%v tool_calls=%v errors=%v parse_failures=%v\n",
+		u.InputTokens, u.OutputTokens, u.TotalTokens, u.Cost,
+		r.Metadata["agent_turns"], r.Metadata["tool_calls"], r.Metadata["tool_errors"], r.Metadata["parse_failures"])
+	if reason, _ := r.Metadata["stopped_reason"].(string); reason != "" {
+		fmt.Fprintf(os.Stderr, "[stopped] %s\n", reason)
+	}
+}
 
 var (
 	agentModeOverride    string
@@ -65,7 +83,8 @@ complex agentic loops and provider issues.`,
 			if directVerbose {
 				fmt.Printf("\033[1;32mUser:\033[0m %s\n", prompt)
 			}
-			_, err := b.Process(context.Background(), brain.Request{Content: prompt})
+			resp, err := b.Process(context.Background(), brain.Request{Content: prompt})
+			reportDirectUsage(resp)
 			if err != nil {
 				fmt.Printf("\n\033[31mBRAIN ERROR:\033[0m %v\n", err)
 				os.Exit(1)
@@ -83,7 +102,8 @@ complex agentic loops and provider issues.`,
 			}
 			prompt := strings.TrimSpace(fullPrompt.String())
 			if prompt != "" {
-				_, err := b.Process(context.Background(), brain.Request{Content: prompt})
+				resp, err := b.Process(context.Background(), brain.Request{Content: prompt})
+				reportDirectUsage(resp)
 				if err != nil {
 					fmt.Printf("\n\033[31mBRAIN ERROR:\033[0m %v\n", err)
 					os.Exit(1)
@@ -130,7 +150,8 @@ complex agentic loops and provider issues.`,
 				// For now, let the brain handle them as text or ignore.
 			}
 
-			_, err := b.Process(context.Background(), brain.Request{Content: input})
+			resp, err := b.Process(context.Background(), brain.Request{Content: input})
+			reportDirectUsage(resp)
 			if err != nil {
 				fmt.Printf("\n\033[31mBRAIN ERROR:\033[0m %v\n", err)
 			}
