@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -167,6 +168,9 @@ func main() {
 	}
 
 	// 1. Initialize Core Brain (loads extensions, configs, etc.)
+	if _, err := hydrateEnvSecrets(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: secret load failed: %v\n", err)
+	}
 	b := brain.New()
 
 	// 3. Define Main Interactive Loop

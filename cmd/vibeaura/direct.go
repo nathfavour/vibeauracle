@@ -27,6 +27,14 @@ stream-to-terminal experience. Highly recommended for debugging
 complex agentic loops and provider issues.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		doctor.Start()
+		loadedSecrets, err := hydrateEnvSecrets(context.Background())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "secret load error: %v\n", err)
+			os.Exit(1)
+		}
+		if directVerbose && len(loadedSecrets) > 0 {
+			fmt.Fprintf(os.Stderr, "secrets loaded: %s\n", strings.Join(loadedSecrets, ", "))
+		}
 		b := brain.New()
 		if agentModeOverride != "" {
 			_ = b.SetAgentMode(agentModeOverride)

@@ -12,7 +12,7 @@ import (
 	"github.com/nathfavour/vibeauracle/sys"
 )
 
-func (b *Brain) lookupSecret(vaultKey, envKey string) string {
+func (b *Brain) lookupSecret(vaultKey string, envKeys ...string) string {
 	if vaultKey != "" && b.vault != nil {
 		if v, err := b.vault.Get(vaultKey); err == nil {
 			if s := strings.TrimSpace(v); s != "" {
@@ -20,8 +20,13 @@ func (b *Brain) lookupSecret(vaultKey, envKey string) string {
 			}
 		}
 	}
-	if envKey != "" {
-		return strings.TrimSpace(os.Getenv(envKey))
+	for _, envKey := range envKeys {
+		if envKey == "" {
+			continue
+		}
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			return v
+		}
 	}
 	return ""
 }
@@ -29,7 +34,7 @@ func (b *Brain) lookupSecret(vaultKey, envKey string) string {
 func (b *Brain) providerKey(provider string) string {
 	switch model.NormalizeProvider(provider) {
 	case model.ProviderOpenRouter:
-		return b.lookupSecret("openrouter_api_key", "OPENROUTER_API_KEY")
+		return b.lookupSecret("openrouter_api_key", "OPENROUTER_API_KEY", "OPENROUTER_API")
 	case model.ProviderBYOK:
 		if key := b.lookupSecret("byok_api_key", "BYOK_API_KEY"); key != "" {
 			return key
